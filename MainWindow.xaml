@@ -1,0 +1,96 @@
+<Window x:Class="MouAlaCare.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="MouAla Care v8.4 - IT &amp; Network Pro"
+        Icon="app.ico"
+        Width="1320" Height="840" MinWidth="1060" MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource BgBrush}" Foreground="{DynamicResource ForeBrush}">
+
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="38" CornerRadius="0" GlassFrameThickness="0" ResizeBorderThickness="6"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Border BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="1">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="38"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Title Bar -->
+            <Grid Grid.Row="0" Background="{DynamicResource SideBrush}">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,14,0" FlowDirection="LeftToRight">
+                    <TextBlock Text="MouAla" FontSize="14.5" FontWeight="ExtraBold" Foreground="{DynamicResource AccentBrush}"/>
+                    <TextBlock Text=" Care" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource ForeBrush}"/>
+                    <TextBlock Text="  •  v8.4 IT Pro" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <TextBlock x:Name="TopTelemetryTxt" Text="CPU --  |  RAM --  |  C: --" Foreground="{DynamicResource AccentBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                    <Button x:Name="TopCmdBtn" Content="⌘ Ctrl+K" Style="{StaticResource McButton}" Padding="10,3" Margin="0,5,10,5" FontSize="11.5" Click="TopCmdBtn_Click"/>
+                    <Button Content="—" Width="44" Height="38" Background="Transparent" Foreground="{DynamicResource ForeBrush}" BorderThickness="0" Click="MinBtn_Click" Cursor="Hand"/>
+                    <Button Content="□" Width="44" Height="38" Background="Transparent" Foreground="{DynamicResource ForeBrush}" BorderThickness="0" Click="MaxBtn_Click" Cursor="Hand"/>
+                    <Button Content="✕" Width="44" Height="38" Background="Transparent" Foreground="{DynamicResource BadBrush}" BorderThickness="0" Click="CloseBtn_Click" Cursor="Hand"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- Main Body -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="236"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Sidebar -->
+                <Border Grid.Column="0" Background="{DynamicResource SideBrush}" BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="0,1,1,0">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top" Margin="16,14,16,8">
+                            <TextBlock x:Name="AdminBadgeTxt" Text="● يعمل بصلاحيات المسؤول" Foreground="{DynamicResource GoodBrush}" FontSize="11" FontWeight="SemiBold"/>
+                        </StackPanel>
+
+                        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="10,8,10,12" HorizontalAlignment="Center">
+                            <Button x:Name="LangBtn" Content="EN / عربي" Style="{StaticResource McButton}" Width="104" Margin="0,0,6,0" Padding="8,6" Click="LangBtn_Click"/>
+                            <Button x:Name="ThemeBtn" Content="☀ / 🌙" Style="{StaticResource McButton}" Width="104" Margin="0" Padding="8,6" Click="ThemeBtn_Click"/>
+                        </StackPanel>
+
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="SidebarPanel" Margin="0,4,0,8"/>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+
+                <!-- Content Host -->
+                <Grid Grid.Column="1" Background="{DynamicResource BgBrush}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <WrapPanel x:Name="SubTabBar" Grid.Row="0" Margin="18,12,18,0" Visibility="Collapsed"/>
+
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="18,12,18,12">
+                        <ContentControl x:Name="PageHost"/>
+                    </ScrollViewer>
+
+                    <!-- Status Hint & Log Footer -->
+                    <Border Grid.Row="2" Background="{DynamicResource SideBrush}" BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="0,1,0,0" Padding="14,8">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="46"/>
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                                <TextBlock x:Name="HintRiskTxt" DockPanel.Dock="Right" Text="● SAFE" Foreground="{DynamicResource GoodBrush}" FontSize="11.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="HintTxt" Text="💡 Hover over any button to inspect its action and safety level." Foreground="{DynamicResource ForeBrush}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                            <TextBox x:Name="LogBox" Grid.Row="1" IsReadOnly="True" Background="{DynamicResource BgBrush}" Foreground="{DynamicResource MutedBrush}" BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="1" FontFamily="Consolas" FontSize="11.5" VerticalScrollBarVisibility="Auto" Padding="6,4" TextWrapping="Wrap"/>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

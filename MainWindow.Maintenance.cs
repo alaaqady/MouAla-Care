@@ -1,0 +1,478 @@
+using System;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using MouAlaCare.Services;
+
+namespace MouAlaCare
+{
+    public partial class MainWindow
+    {
+        private DataGrid _smartDisksGrid;
+        private TextBlock _restoreCountLabel;
+
+        // Live Visual Repair (DISM / SFC) persistent state
+        private CancellationTokenSource _repairCts;
+        private bool _repairRunning = false;
+        private double _repairProgress = 0;
+        private string _repairStatusText = "";
+        private readonly StringBuilder _repairOutputLog = new StringBuilder();
+        private ProgressBar _repairProgressBar;
+        private TextBlock _repairStatusLabel;
+        private TextBlock _repairPctLabel;
+        private TextBox _repairConsoleBox;
+
+        #region SECTION 5A: LIVE REPAIR, RESTORE POINTS & BSOD (NO DUPLICATES)
+        private UIElement BuildRepairPage()
+        {
+            var sp = new StackPanel();
+
+            // 1. System Restore Points Manager
+            sp.Children.Add(MakeSectionHeader(L("🛡 System Restore Points Manager", "🛡 إدارة نقاط استعادة النظام (System Restore)")));
+            var rpCard = new Border { Style = (Style)FindResource("McCard"), Margin = new Thickness(0, 0, 0, 12) };
+            var rpStack = new StackPanel();
+
+            var rpInfoRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            _restoreCountLabel = new TextBlock
+            {
+                Text = L("Checking restore points...", "جارٍ فحص نقاط الاستعادة..."),
+                Foreground = (Brush)FindResource("AccentBrush"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(_restoreCountLabel, Dock.Right);
+            rpInfoRow.Children.Add(_restoreCountLabel);
+            rpInfoRow.Children.Add(new TextBlock
+            {
+                Text = L("Create a safety checkpoint before major repairs or view & restore from existing points.",
+                         "أنشئ نقطة استعادة آمنة قبل إجراء التعديلات المهمة، أو اعرض جميع النقاط المحفوظة واستعد منها."),
+                Foreground = (Brush)FindResource("MutedBrush"),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap
+            });
+            rpStack.Children.Add(rpInfoRow);
+
+            var rpBtns = new WrapPanel();
+            rpBtns.Children.Add(MakeBtn(L("🛡 Create Restore Point", "🛡 إنشاء نقطة استعادة"), L("Creates a new Windows System Restore checkpoint on C:", "ينشئ نقطة استعادة جديدة للنظام"), "confirm", () => _ = CreateRestorePointInteractiveAsync(), true, 220));
+            rpBtns.Children.Add(MakeBtn(L("📋 View Restore Points", "📋 عرض نقاط الاستعادة"), L("Displays all existing System Restore points with dates & restore wizard", "يعرض جدول جميع نقاط الاستعادة الموجودة وتواريخها"), "safe", () => OpenRestorePointsDialog(), false, 215));
+            rpBtns.Children.Add(MakeBtn(L("⚙ Protection Settings", "⚙ إعدادات حماية النظام"), L("Opens SystemPropertiesProtection.exe", "يفتح إعدادات تفعيل ومساحة نقاط الاستعادة"), "safe", () => SystemEngine.RunTool("SystemPropertiesProtection.exe"), false, 200));
+            rpStack.Children.Add(rpBtns);
+            rpCard.Child = rpStack;
+            sp.Children.Add(rpCard);
+            _ = RefreshRestorePointCountAsync();
+
+            // 2. Live Visual System Repair (DISM + SFC)
+            sp.Children.Add(MakeSectionHeader(L("✚ Live Visual System Repair (DISM & SFC)", "✚ أداة إصلاح ملفات النظام المرئية الحية (DISM & SFC)")));
+            var repCard = new Border { Style = (Style)FindResource("McCard"), Margin = new Thickness(0, 0, 0, 12) };
+            var repStack = new StackPanel();
+
+            var repBtns = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            repBtns.Children.Add(MakeBtn(L("★ Live Full Repair (DISM + SFC)", "★ الإصلاح الشامل الحي (DISM + SFC)"), L("Runs DISM /RestoreHealth followed by SFC /scannow with live progress", "يشغّل DISM ثم SFC بالتتابع مع عرض التقدم والمخرجات لحظياً"), "confirm", () => _ = RunVisualRepairAsync("full"), true, 260));
+            repBtns.Children.Add(MakeBtn(L("🔧 Live DISM RestoreHealth", "🔧 إصلاح الصورة DISM (حي)"), L("Runs DISM /Online /Cleanup-Image /RestoreHealth", "يفحص ويصلح صورة نظام ويندوز مباشرة"), "confirm", () => _ = RunVisualRepairAsync("dism"), false, 215));
+            repBtns.Children.Add(MakeBtn(L("🛡 Live SFC /scannow", "🛡 فحص الملفات SFC (حي)"), L("Runs SFC /scannow with real-time progress", "يفحص ويصلح ملفات النظام المحمية لحظياً"), "confirm", () => _ = RunVisualRepairAsync("sfc"), false, 200));
+            repBtns.Children.Add(MakeBtn(L("⏹ Stop Repair", "⏹ إيقاف الإصلاح"), L("Cancels the active DISM/SFC scan", "يوقف عملية الفحص الجارية"), "danger", () => StopVisualRepair(), false, 145));
+            repBtns.Children.Add(MakeBtn(L("🧹 Clear Output", "🧹 مسح السجل"), L("Clears the repair console log", "يمسح نافذة مخرجات الإصلاح"), "safe", () => { _repairOutputLog.Clear(); _repairConsoleBox?.Clear(); }, false, 135));
+            repStack.Children.Add(repBtns);
+
+            var progHeader = new DockPanel { Margin = new Thickness(0, 2, 0, 4) };
+            _repairPctLabel = new TextBlock { Text = $"{_repairProgress:N0}%", Foreground = (Brush)FindResource("AccentBrush"), FontSize = 12, FontWeight = FontWeights.Bold };
+            DockPanel.SetDock(_repairPctLabel, Dock.Right);
+            progHeader.Children.Add(_repairPctLabel);
+
+            _repairStatusLabel = new TextBlock
+            {
+                Text = string.IsNullOrEmpty(_repairStatusText)
+                    ? L("Ready. Select DISM, SFC, or Full Repair to begin.", "جاهز. اختر DISM أو SFC أو الإصلاح الشامل لبدء الفحص الحي.")
+                    : _repairStatusText,
+                Foreground = (Brush)FindResource("ForeBrush"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold
+            };
+            progHeader.Children.Add(_repairStatusLabel);
+            repStack.Children.Add(progHeader);
+
+            _repairProgressBar = new ProgressBar
+            {
+                Minimum = 0,
+                Maximum = 100,
+                Value = _repairProgress,
+                Height = 10,
+                Margin = new Thickness(0, 0, 0, 8),
+                Foreground = (Brush)FindResource("AccentBrush"),
+                Background = (Brush)FindResource("Panel2Brush"),
+                BorderThickness = new Thickness(0)
+            };
+            repStack.Children.Add(_repairProgressBar);
+
+            _repairConsoleBox = new TextBox
+            {
+                Height = 165,
+                IsReadOnly = true,
+                Background = (Brush)FindResource("BgBrush"),
+                Foreground = (Brush)FindResource("ForeBrush"),
+                BorderBrush = (Brush)FindResource("BorderBrushSoft"),
+                BorderThickness = new Thickness(1),
+                FontFamily = new FontFamily("Consolas"),
+                FontSize = 11.5,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                TextWrapping = TextWrapping.Wrap,
+                Padding = new Thickness(8, 6, 8, 6),
+                FlowDirection = FlowDirection.LeftToRight,
+                Text = _repairOutputLog.ToString()
+            };
+            _repairConsoleBox.ScrollToEnd();
+            repStack.Children.Add(_repairConsoleBox);
+
+            repCard.Child = repStack;
+            sp.Children.Add(repCard);
+
+            // 3. Additional Non-Duplicate Diagnostics
+            sp.Children.Add(MakeSectionHeader(L("🩺 Boot, Crash & System Diagnostics", "🩺 فحص الإقلاع والأعطال والوقت")));
+            var extraWp = new WrapPanel();
+            extraWp.Children.Add(MakeBtn(L("💥 BSOD & Crash Log", "💥 سجل الشاشة الزرقاء"), L("Scans Event Log & Minidump for crashes (async)", "يفحص سجلات الأعطال وملفات Minidump"), "safe", async () =>
+            {
+                Log(L("Scanning BSOD & crash logs...", "جارٍ فحص سجلات الشاشة الزرقاء والأعطال..."));
+                var crashes = await Task.Run(() => SystemEngine.ScanBsodAndCrashes());
+                if (crashes.Count == 0) { MessageBox.Show(L("No BSOD or Kernel-Power 41 crashes found.", "لم يتم العثور على أعطال شاشة زرقاء أو انقطاع طاقة مفاجئ."), "MouAla Care"); return; }
+                var win = new Window { Title = L("BSOD & Crash Analyzer", "محلل الشاشة الزرقاء والأعطال"), Width = 920, Height = 440, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this, FlowDirection = this.FlowDirection, Background = (Brush)FindResource("CardBrush") };
+                var dg = new DataGrid { Style = (Style)FindResource("McDataGrid"), ItemsSource = crashes };
+                dg.Columns.Add(new DataGridTextColumn { Header = L("Time", "الوقت"), Binding = new System.Windows.Data.Binding("Time"), Width = 150 });
+                dg.Columns.Add(new DataGridTextColumn { Header = L("Type", "النوع"), Binding = new System.Windows.Data.Binding("Type"), Width = 250 });
+                dg.Columns.Add(new DataGridTextColumn { Header = L("Source", "المصدر"), Binding = new System.Windows.Data.Binding("Source"), Width = 160 });
+                dg.Columns.Add(new DataGridTextColumn { Header = L("Details", "التفاصيل"), Binding = new System.Windows.Data.Binding("Detail"), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+                win.Content = dg;
+                win.ShowDialog();
+            }, false, 200));
+            extraWp.Children.Add(MakeBtn(L("Boot Config (bcdedit)", "فحص الإقلاع bcdedit"), L("Inspects Boot Manager entries (read-only)", "يعرض إعدادات مدير الإقلاع"), "safe", () => SystemEngine.RunCmd("bcdedit /enum", "BCD Config"), false, 195));
+            extraWp.Children.Add(MakeBtn(L("WinRE Status (reagentc)", "حالة الاسترداد WinRE"), L("Checks Windows Recovery Environment status", "يفحص حالة بيئة الاسترداد"), "safe", () => SystemEngine.RunCmd("reagentc /info", "WinRE"), false, 200));
+            extraWp.Children.Add(MakeBtn(L("Sync Time (w32tm)", "مزامنة وقت النظام"), L("Forces Windows Time resync", "مزامنة الساعة فوراً"), "confirm", () => { if (Confirm(L("Resync Windows time?", "مزامنة الوقت الآن؟"))) SystemEngine.RunCmd("w32tm /resync /force", "Time Sync"); }, false, 180));
+            extraWp.Children.Add(MakeBtn(L("Malware Removal (MRT)", "إزالة البرامج الضارة MRT"), L("Launches Microsoft MRT", "يشغّل أداة مايكروسوفت MRT"), "safe", () => SystemEngine.RunTool("mrt.exe"), false, 205));
+            extraWp.Children.Add(MakeBtn(L("Windows Update", "تحديث ويندوز"), L("Opens Windows Update settings", "يفتح إعدادات تحديث ويندوز"), "safe", () => SystemEngine.RunTool("ms-settings:windowsupdate"), false, 170));
+            sp.Children.Add(extraWp);
+
+            return sp;
+        }
+
+        private async Task RefreshRestorePointCountAsync()
+        {
+            bool ar = _settings.IsArabic;
+            var pts = await Task.Run(() => MaintenanceEngine.GetRestorePoints(ar));
+            Dispatcher.Invoke(() =>
+            {
+                if (_restoreCountLabel != null)
+                    _restoreCountLabel.Text = L($"Saved Points: {pts.Count}", $"عدد النقاط المحفوظة: {pts.Count}");
+            });
+        }
+
+        private async Task CreateRestorePointInteractiveAsync()
+        {
+            string defaultName = $"MouAla Care ({DateTime.Now:yyyy-MM-dd HH:mm})";
+            string chosenName = PromptInputDialog(
+                L("🛡 Create System Restore Point", "🛡 إنشاء نقطة استعادة للنظام"),
+                L("Enter a description for the new restore point:", "أدخل اسماً أو وصفاً لنقطة الاستعادة الجديدة:"),
+                defaultName,
+                L("✔ Create Now", "✔ إنشاء الآن"));
+
+            if (chosenName == null) return;
+
+            Log(L("Creating System Restore point... Please wait.", "جارٍ إنشاء نقطة استعادة للنظام... يرجى الانتظار."));
+            var result = await MaintenanceEngine.CreateRestorePointAsync(chosenName, _settings.IsArabic);
+            Log(result.Message);
+            await RefreshRestorePointCountAsync();
+
+            MessageBox.Show(result.Message, "MouAla Care", MessageBoxButton.OK, result.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+
+        private void OpenRestorePointsDialog()
+        {
+            var win = new Window
+            {
+                Title = L("📋 System Restore Points Viewer", "📋 عرض وإدارة نقاط استعادة النظام"),
+                Width = 880,
+                Height = 480,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this.IsVisible ? this : null,
+                FlowDirection = this.FlowDirection,
+                Background = (Brush)FindResource("CardBrush"),
+                Foreground = (Brush)FindResource("ForeBrush")
+            };
+
+            var root = new DockPanel { Margin = new Thickness(14) };
+            var headerTxt = new TextBlock
+            {
+                Text = L("Loading Windows System Restore points...", "جارٍ قراءة نقاط استعادة ويندوز..."),
+                Foreground = (Brush)FindResource("AccentBrush"),
+                FontSize = 13.5,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            DockPanel.SetDock(headerTxt, Dock.Top);
+            root.Children.Add(headerTxt);
+
+            var dg = new DataGrid { Style = (Style)FindResource("McDataGrid"), Margin = new Thickness(0, 0, 0, 10) };
+            dg.Columns.Add(new DataGridTextColumn { Header = "#", Binding = new System.Windows.Data.Binding("SequenceNumber"), Width = 65 });
+            dg.Columns.Add(new DataGridTextColumn { Header = L("Date & Time", "التاريخ والوقت"), Binding = new System.Windows.Data.Binding("CreatedText"), Width = 175 });
+            dg.Columns.Add(new DataGridTextColumn { Header = L("Type", "النوع"), Binding = new System.Windows.Data.Binding("TypeText"), Width = 165 });
+            dg.Columns.Add(new DataGridTextColumn { Header = L("Description", "الوصف"), Binding = new System.Windows.Data.Binding("Description"), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+
+            async Task ReloadAsync()
+            {
+                headerTxt.Text = L("Scanning restore points...", "جارٍ فحص نقاط الاستعادة...");
+                bool ar = _settings.IsArabic;
+                var pts = await Task.Run(() => MaintenanceEngine.GetRestorePoints(ar));
+                dg.ItemsSource = pts;
+                headerTxt.Text = pts.Count > 0
+                    ? L($"Found {pts.Count} System Restore point(s) on this PC:", $"تم العثور على {pts.Count} نقطة استعادة محفوظة على الجهاز:")
+                    : L("No System Restore points found yet.", "لا توجد نقاط استعادة محفوظة حالياً.");
+                await RefreshRestorePointCountAsync();
+            }
+
+            var btnBar = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            btnBar.Children.Add(MakeBtn(L("➕ Create New Point", "➕ إنشاء نقطة جديدة"), L("Create a restore point now", "إنشاء نقطة استعادة جديدة الآن"), "confirm", async () => { await CreateRestorePointInteractiveAsync(); await ReloadAsync(); }, true, 185));
+            btnBar.Children.Add(MakeBtn(L("↩ Launch Restore Wizard", "↩ فتح معالج الاستعادة"), L("Opens rstrui.exe", "يفتح معالج الاستعادة الرسمي rstrui.exe"), "confirm", () => SystemEngine.RunTool("rstrui.exe"), false, 205));
+            btnBar.Children.Add(MakeBtn(L("↻ Refresh", "↻ تحديث"), L("Reload restore points list", "إعادة فحص القائمة"), "safe", () => _ = ReloadAsync(), false, 125));
+
+            DockPanel.SetDock(btnBar, Dock.Bottom);
+            root.Children.Add(btnBar);
+            root.Children.Add(dg);
+
+            win.Content = root;
+            win.Loaded += (s, e) => _ = ReloadAsync();
+            win.ShowDialog();
+        }
+
+        private void AppendRepairLine(string line)
+        {
+            string entry = $"[{DateTime.Now:HH:mm:ss}] {line}{Environment.NewLine}";
+            _repairOutputLog.Append(entry);
+            Dispatcher.Invoke(() =>
+            {
+                if (_repairConsoleBox != null)
+                {
+                    _repairConsoleBox.AppendText(entry);
+                    _repairConsoleBox.ScrollToEnd();
+                }
+            });
+        }
+
+        private void SetRepairProgressUi(double pct, string status)
+        {
+            _repairProgress = Math.Max(0, Math.Min(100, pct));
+            _repairStatusText = status;
+            Dispatcher.Invoke(() =>
+            {
+                if (_repairProgressBar != null) _repairProgressBar.Value = _repairProgress;
+                if (_repairPctLabel != null) _repairPctLabel.Text = $"{_repairProgress:N0}%";
+                if (_repairStatusLabel != null) _repairStatusLabel.Text = _repairStatusText;
+            });
+        }
+
+        private void StopVisualRepair()
+        {
+            if (!_repairRunning) return;
+            try { _repairCts?.Cancel(); } catch { }
+            AppendRepairLine(L("Cancellation requested by user...", "تم طلب إيقاف العملية بواسطة المستخدم..."));
+        }
+
+        private async Task RunVisualRepairAsync(string mode)
+        {
+            if (_repairRunning)
+            {
+                MessageBox.Show(L("A repair scan is already running.", "هناك عملية إصلاح تعمل بالفعل."), "MouAla Care");
+                return;
+            }
+
+            string desc = mode == "full" ? "DISM RestoreHealth + SFC /scannow"
+                        : mode == "dism" ? "DISM /Online /Cleanup-Image /RestoreHealth"
+                        : "SFC /scannow";
+
+            if (!Confirm(L($"Run {desc} live inside MouAla Care?", $"تشغيل {desc} مباشرة داخل البرنامج؟"))) return;
+
+            _repairRunning = true;
+            _repairCts = new CancellationTokenSource();
+            var ct = _repairCts.Token;
+
+            SetRepairProgressUi(0, L($"Starting {desc}...", $"جارٍ تشغيل {desc}..."));
+            AppendRepairLine($"=== START: {desc} ===");
+            Log(L("Started live visual repair: ", "بدأ الإصلاح المرئي الحي: ") + desc);
+
+            try
+            {
+                if (mode == "dism" || mode == "full")
+                {
+                    SetRepairProgressUi(2, L("Step 1: Running DISM RestoreHealth...", "المرحلة 1: تشغيل DISM RestoreHealth..."));
+                    int code = await MaintenanceEngine.RunLiveCommandAsync(
+                        "dism.exe", "/Online /Cleanup-Image /RestoreHealth", false,
+                        line => AppendRepairLine(line),
+                        pct => SetRepairProgressUi(mode == "full" ? pct * 0.5 : pct, L($"DISM RestoreHealth: {pct:N0}%", $"تقدم DISM RestoreHealth: {pct:N0}%")),
+                        ct);
+                    AppendRepairLine($"--- DISM finished (Exit Code: {code}) ---");
+                }
+
+                if ((mode == "sfc" || mode == "full") && !ct.IsCancellationRequested)
+                {
+                    double basePct = mode == "full" ? 50 : 0;
+                    SetRepairProgressUi(basePct, L("Running SFC /scannow...", "جارٍ تشغيل SFC /scannow..."));
+                    int code = await MaintenanceEngine.RunLiveCommandAsync(
+                        "sfc.exe", "/scannow", true,
+                        line => AppendRepairLine(line),
+                        pct => SetRepairProgressUi(mode == "full" ? 50 + (pct * 0.5) : pct, L($"SFC /scannow: {pct:N0}%", $"تقدم SFC /scannow: {pct:N0}%")),
+                        ct);
+                    AppendRepairLine($"--- SFC finished (Exit Code: {code}) ---");
+                }
+
+                SetRepairProgressUi(100, L("✔ Repair completed successfully!", "✔ اكتملت عملية الإصلاح بنجاح!"));
+                AppendRepairLine("=== ALL REPAIR TASKS COMPLETED ===");
+                Log(L("Live repair finished: ", "اكتمل الإصلاح المرئي: ") + desc);
+            }
+            catch (OperationCanceledException)
+            {
+                SetRepairProgressUi(_repairProgress, L("⏹ Repair cancelled by user.", "⏹ تم إيقاف عملية الإصلاح."));
+                AppendRepairLine("=== REPAIR CANCELLED ===");
+            }
+            catch (Exception ex)
+            {
+                SetRepairProgressUi(_repairProgress, L("✖ Repair error: ", "✖ خطأ في الإصلاح: ") + ex.Message);
+                AppendRepairLine("ERROR: " + ex.Message);
+            }
+            finally
+            {
+                _repairRunning = false;
+                _repairCts?.Dispose();
+                _repairCts = null;
+            }
+        }
+        #endregion
+
+        #region SECTION 5B: SMART CLEANUP
+        private UIElement BuildCleanupPage()
+        {
+            var sp = new StackPanel();
+            sp.Children.Add(MakeSectionHeader(L("⌫ Smart Cleanup & Size Scanner", "⌫ التنظيف الذكي وفحص أحجام الملفات المؤقتة")));
+
+            var cats = SystemEngine.CreateCleanupCategories();
+            foreach (var c in cats) c.PathsSummary = _settings.IsArabic ? c.NameAr : c.NameEn;
+
+            var grid = new DataGrid { Style = (Style)FindResource("McDataGrid"), Height = 320, ItemsSource = cats, IsReadOnly = false, Margin = new Thickness(0, 0, 0, 10) };
+            grid.Columns.Add(new DataGridCheckBoxColumn { Header = "✔", Binding = new System.Windows.Data.Binding("IsChecked"), Width = 55 });
+            grid.Columns.Add(new DataGridTextColumn { Header = L("Category", "الفئة"), Binding = new System.Windows.Data.Binding("PathsSummary"), Width = 380, IsReadOnly = true });
+            grid.Columns.Add(new DataGridTextColumn { Header = L("Size", "الحجم"), Binding = new System.Windows.Data.Binding("SizeText"), Width = 140, IsReadOnly = true });
+            sp.Children.Add(grid);
+
+            var wp = new WrapPanel();
+            wp.Children.Add(MakeBtn(L("⌕ Scan Sizes", "⌕ فحص الأحجام"), L("Calculates disk usage for each category", "يحسب المساحة التي تشغلها كل فئة"), "safe", async () =>
+            {
+                double sum = 0;
+                await Task.Run(() =>
+                {
+                    foreach (var c in cats)
+                    {
+                        c.Bytes = SystemEngine.MeasureCategoryBytes(c);
+                        c.SizeText = SystemEngine.FormatBytes(c.Bytes);
+                        if (c.IsChecked) sum += c.Bytes;
+                    }
+                });
+                grid.Items.Refresh();
+                Log(L("Selected cleanup size: ", "إجمالي حجم الفئات المحددة: ") + SystemEngine.FormatBytes(sum));
+            }, true, 175));
+
+            wp.Children.Add(MakeBtn(L("⌫ Clean Selected", "⌫ تنظيف المحدد"), L("Deletes files in checked categories", "ينظف الفئات المحددة بعد تأكيدك"), "confirm", async () =>
+            {
+                var sel = cats.Where(x => x.IsChecked).ToList();
+                if (sel.Count == 0) { MessageBox.Show(L("Select at least one category.", "اختر فئة واحدة على الأقل."), "MouAla Care"); return; }
+                if (!Confirm(L($"Clean {sel.Count} selected category(ies)?", $"تنظيف {sel.Count} فئة محددة؟"))) return;
+                double freed = 0;
+                await Task.Run(() =>
+                {
+                    foreach (var c in sel) freed += SystemEngine.CleanCategory(c);
+                    foreach (var c in cats) { c.Bytes = SystemEngine.MeasureCategoryBytes(c); c.SizeText = SystemEngine.FormatBytes(c.Bytes); }
+                });
+                grid.Items.Refresh();
+                string msg = L("Freed: ", "المساحة المحررة: ") + SystemEngine.FormatBytes(freed);
+                Log(msg);
+                MessageBox.Show(msg, "MouAla Care");
+            }, false, 185));
+
+            wp.Children.Add(MakeBtn(L("Disk Cleanup (cleanmgr)", "تنظيف القرص (cleanmgr)"), L("Opens cleanmgr.exe", "أداة تنظيف القرص"), "safe", () => SystemEngine.RunTool("cleanmgr.exe"), false, 200));
+            sp.Children.Add(wp);
+            return sp;
+        }
+        #endregion
+
+        #region SECTION 5C: REAL SMART DISK HEALTH (ASYNC)
+        private UIElement BuildSmartPage()
+        {
+            var sp = new StackPanel();
+            var hdr = MakeSectionHeader(L("◍ Real SMART Disk Health (Loading...)", "◍ فحص صحة الأقراص الحقيقي SMART (جارٍ التحميل...)"));
+            sp.Children.Add(hdr);
+
+            var smartCard = new Border { Style = (Style)FindResource("McCard"), Margin = new Thickness(0, 0, 0, 12) };
+            var smartStack = new StackPanel();
+
+            _smartDisksGrid = new DataGrid { Style = (Style)FindResource("McDataGrid"), Height = 220 };
+            _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Disk", "القرص"), Binding = new System.Windows.Data.Binding("DiskIndex"), Width = 88 });
+            _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Drives", "الأقسام"), Binding = new System.Windows.Data.Binding("DriveLetters"), Width = 85 });
+            _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Model", "الموديل"), Binding = new System.Windows.Data.Binding("Model"), Width = 215 });
+            _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Type", "النوع"), Binding = new System.Windows.Data.Binding("MediaType"), Width = 92 });
+            _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Size", "الحجم"), Binding = new System.Windows.Data.Binding("SizeText"), Width = 92 });
+            _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Status", "الحالة"), Binding = new System.Windows.Data.Binding("HealthStatus"), Width = 122 });
+            _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("SSD Life / Wear", "العمر المتبقي"), Binding = new System.Windows.Data.Binding("HealthRemainText"), Width = 152 });
+            _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Temp", "الحرارة"), Binding = new System.Windows.Data.Binding("TempText"), Width = 76 });
+            _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Power-On", "ساعات العمل"), Binding = new System.Windows.Data.Binding("PowerOnHoursText"), Width = 105 });
+            _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Errors", "الأخطاء"), Binding = new System.Windows.Data.Binding("ErrorsText"), Width = 75 });
+
+            async Task ReloadSmartAsync()
+            {
+                bool ar = _settings.IsArabic;
+                hdr.Text = L("◍ Real SMART Disk Health (Scanning...)", "◍ فحص صحة الأقراص الحقيقي SMART (جارٍ الفحص...)");
+                var disks = await Task.Run(() => MaintenanceEngine.GetDiskSmartInfo(ar));
+                if (_smartDisksGrid != null) _smartDisksGrid.ItemsSource = disks;
+                hdr.Text = L($"◍ Real SMART Disk Health ({disks.Count} physical disk(s) — HVCI Compatible)", $"◍ فحص صحة الأقراص الحقيقي SMART ({disks.Count} قرص — متوافق مع HVCI)");
+                Log(L($"SMART scan complete: {disks.Count} physical disk(s).", $"اكتمل فحص SMART: {disks.Count} قرص."));
+            }
+
+            var topBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            topBar.Children.Add(MakeBtn(L("↻ Refresh SMART Health", "↻ تحديث فحص SMART"), L("Reads real SSD/NVMe temperature, remaining life, power-on hours & errors", "يقرأ صحة وعمر وحرارة وأخطاء الأقراص مباشرة"), "safe", () => _ = ReloadSmartAsync(), true, 215));
+            smartStack.Children.Add(topBar);
+            smartStack.Children.Add(_smartDisksGrid);
+            smartCard.Child = smartStack;
+            sp.Children.Add(smartCard);
+
+            sp.Children.Add(MakeSectionHeader(L("Storage & Encryption Tools", "أدوات الأقراص والتشفير")));
+            var wp = new WrapPanel();
+            wp.Children.Add(MakeBtn(L("🔒 BitLocker Status", "🔒 حالة تشفير BitLocker"), L("Checks BitLocker status for all drives", "يعرض حالة التشفير لكل الأقراص"), "safe", () => SystemEngine.RunCmd("manage-bde -status", "BitLocker Status"), false, 200));
+            wp.Children.Add(MakeBtn(L("🕰 Shadow Copies", "🕰 نسخ الظل vssadmin"), L("Lists Volume Shadow Copies", "يعرض نسخ الظل ونقاط الاستعادة"), "safe", () => SystemEngine.RunCmd("vssadmin list shadows", "Shadow Copies"), false, 195));
+            wp.Children.Add(MakeBtn(L("⚡ Optimize Selected Disk", "⚡ تحسين القرص المحدد (TRIM)"), L("Runs TRIM (SSD/NVMe) or Defrag (HDD) on all partitions of the selected disk", "يشغّل التحسين (TRIM للـ SSD أو إلغاء التجزئة للـ HDD) على أقسام الهارد المحدد في الجدول"), "confirm", () =>
+            {
+                if (_smartDisksGrid?.SelectedItem is MouAlaCare.Models.DiskSmartRow sel)
+                {
+                    if (string.IsNullOrWhiteSpace(sel.DriveLetters) || sel.DriveLetters == "-")
+                    {
+                        MessageBox.Show(L($"'{sel.Model}' has no mounted drive letter (e.g. C:, D:) to optimize.", $"القرص '{sel.Model}' لا يحتوي على حرف قسم ظاهر (مثل C: أو D:) لتحسينه."), "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+                    if (Confirm(L($"Optimize {sel.Model} ({sel.DriveLetters}) now?\n(Windows automatically runs TRIM on SSD/NVMe and Defrag on HDD)", $"تحسين القرص {sel.Model} ({sel.DriveLetters}) الآن؟\n(ويندوز يطبّق TRIM تلقائياً للـ SSD وDefrag للـ HDD)")))
+                    {
+                        SystemEngine.RunCmd($"defrag {sel.DriveLetters} /O /U /V", $"Optimize {sel.DriveLetters}");
+                        Log($"Optimize started for {sel.Model} ({sel.DriveLetters})");
+                    }
+                }
+                else
+                {
+                    MessageBox.Show(L("Select a disk from the SMART table above first.", "اختر القرص المطلوب من جدول SMART بالأعلى أولاً."), "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+            }, true, 235));
+            wp.Children.Add(MakeBtn(L("Disk Management", "إدارة الأقراص"), L("Opens diskmgmt.msc", "يفتح إدارة الأقراص"), "safe", () => SystemEngine.RunTool("diskmgmt.msc"), false, 180));
+            sp.Children.Add(wp);
+
+            _ = ReloadSmartAsync();
+            return sp;
+        }
+        #endregion
+    }
+}
