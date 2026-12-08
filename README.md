@@ -86,4 +86,4 @@ MouAla-Care/
 ## Security & License
 
 * Security architecture, hardening details, and vulnerability reporting are documented in [SECURITY.md](SECURITY.md).
-* Released under the [GNU GPL-3.0 License](LICENSE).
+* Copyright (C) 2026 Alaa Alkady. Released under the [GNU GPL-3.0 License](LICENSE) (see [NOTICE](NOTICE)).
