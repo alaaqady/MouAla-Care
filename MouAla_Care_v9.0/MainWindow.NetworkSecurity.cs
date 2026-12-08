@@ -33,7 +33,7 @@ namespace MouAlaCare
             var sp = new StackPanel();
             sp.Children.Add(MakeSectionHeader(L("🌐 Network Adapters & Fast DNS Switcher", "🌐 كروت الشبكة ومبدّل DNS السريع")));
 
-            var grid = new DataGrid { Style = (Style)FindResource("McDataGrid"), Height = 155, Margin = new Thickness(0, 0, 0, 10) };
+            var grid = new DataGrid { Style = (Style)FindResource("McDataGrid"), Height = 155, Margin = new Thickness(0, 0, 0, 8) };
             grid.Columns.Add(new DataGridTextColumn { Header = L("Adapter", "الكرت"), Binding = new System.Windows.Data.Binding("Name"), Width = 200 });
             grid.Columns.Add(new DataGridTextColumn { Header = L("Status", "الحالة"), Binding = new System.Windows.Data.Binding("Status"), Width = 100 });
             grid.Columns.Add(new DataGridTextColumn { Header = "IPv4", Binding = new System.Windows.Data.Binding("IPv4"), Width = 140 });
@@ -41,19 +41,73 @@ namespace MouAlaCare
             grid.Columns.Add(new DataGridTextColumn { Header = "MAC", Binding = new System.Windows.Data.Binding("Mac"), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
             sp.Children.Add(grid);
 
-            _ = Task.Run(() => SystemEngine.GetNetworkAdapters()).ContinueWith(t =>
+            async Task ReloadAdaptersAsync()
             {
-                if (t.IsCompletedSuccessfully) Dispatcher.Invoke(() => grid.ItemsSource = t.Result);
-            });
+                var rows = await Task.Run(() => SystemEngine.GetNetworkAdapters());
+                grid.ItemsSource = rows;
+            }
+            _ = ReloadAdaptersAsync();
+
+            var nicBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            nicBar.Children.Add(MakeBtnAsync(
+                L("🔀 Switch to Selected Adapter", "🔀 التبديل إلى الكرت المحدد"),
+                L("Enables the selected network adapter and disables other physical adapters (e.g., switch Ethernet ↔ Wi-Fi)", "يفعّل كرت الشبكة المحدد من الجدول ويوقف باقي كروت الشبكة الفيزيائية للتبديل إليه"),
+                "confirm", async () =>
+                {
+                    if (!(grid.SelectedItem is AdapterRow sel) || string.IsNullOrWhiteSpace(sel.Name))
+                    {
+                        ShowToast(L("Select a network adapter from the table above first.", "اختر كرت الشبكة المطلوب من الجدول بالأعلى أولاً."), isError: true);
+                        return;
+                    }
+                    if (!Confirm(L($"Switch active network adapter to '{sel.Name}'?\n(This will enable '{sel.Name}' and disable other physical adapters.)",
+                                   $"التبديل إلى كرت الشبكة '{sel.Name}'؟\n(سيتم تفعيل '{sel.Name}' وتعطيل باقي كروت الشبكة الفيزيائية الأخرى.)")))
+                        return;
+                    bool ar = _settings.IsArabic;
+                    var res = await RunWithLoadingAsync(
+                        L($"Switching to {sel.Name}...", $"جاري التبديل إلى {sel.Name}..."),
+                        () => Task.Run(() => ItEngineerEngine.SwitchToNetworkAdapter(sel.Name, ar)));
+                    Log(res.Message);
+                    ShowToast(res.Message, isError: !res.Success);
+                    await Task.Delay(1200);
+                    await ReloadAdaptersAsync();
+                }, true, 240));
+
+            nicBar.Children.Add(MakeBtnAsync(
+                L("↻ Refresh Adapters", "↻ تحديث الكروت"),
+                L("Reloads network adapters list", "يعيد تحميل قائمة كروت الشبكة"),
+                "safe", () => ReloadAdaptersAsync(), false, 165));
+            nicBar.Children.Add(MakeBtnAsync(
+                L("🛑 Kill All VPNs & Restore Net", "🛑 فصل كل الـ VPN والعودة لنت الشركة"),
+                L("Disconnects all VPN tunnels, closes VPN apps, and restores company/direct internet", "يفصل كل الـ VPN ويغلق برامجها ويعيدك إلى نت الشركة فوراً"),
+                "danger", async () =>
+                {
+                    await ExecuteKillAllVpnsAsync();
+                    await ReloadAdaptersAsync();
+                }, false, 285));
+            sp.Children.Add(nicBar);
+
+            string SelectedNicName() => (grid.SelectedItem as AdapterRow)?.Name;
 
             var dnsBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
-            dnsBar.Children.Add(MakeBtn("Cloudflare (1.1.1.1)", L("Apply Cloudflare DNS on active adapters", "تفعيل Cloudflare DNS"), "confirm", () => ApplyDns("1.1.1.1", "1.0.0.1"), true, 175));
-            dnsBar.Children.Add(MakeBtn("Google (8.8.8.8)", L("Apply Google Public DNS", "تفعيل Google DNS"), "confirm", () => ApplyDns("8.8.8.8", "8.8.4.4"), false, 160));
-            dnsBar.Children.Add(MakeBtn("Quad9 (9.9.9.9)", L("Apply Quad9 Security DNS", "تفعيل Quad9 الأمني"), "confirm", () => ApplyDns("9.9.9.9", "149.112.112.112"), false, 160));
+            dnsBar.Children.Add(MakeBtn("Cloudflare (1.1.1.1)", L("Apply Cloudflare fast DNS", "تفعيل Cloudflare DNS السريع"), "confirm", () => ApplyDns("1.1.1.1", "1.0.0.1", SelectedNicName()), false, 175));
+            dnsBar.Children.Add(MakeBtn("Google (8.8.8.8)", L("Apply Google Public DNS", "تفعيل Google DNS"), "confirm", () => ApplyDns("8.8.8.8", "8.8.4.4", SelectedNicName()), false, 160));
+            dnsBar.Children.Add(MakeBtn("Quad9 (9.9.9.9)", L("Apply Quad9 Security DNS", "تفعيل Quad9 الأمني"), "confirm", () => ApplyDns("9.9.9.9", "149.112.112.112", SelectedNicName()), false, 160));
+            dnsBar.Children.Add(MakeBtn(L("🛡 Family Safe DNS (1.1.1.3)", "🛡 DNS حجب الإباحية (1.1.1.3)"), L("Cloudflare for Families (1.1.1.3 / 1.0.0.3) — blocks adult content & malware", "يحجب المواقع الإباحية والضارة عبر Cloudflare Family (1.1.1.3 / 1.0.0.3)"), "confirm", () => ApplyDns("1.1.1.3", "1.0.0.3", SelectedNicName()), false, 225));
+            dnsBar.Children.Add(MakeBtn(L("🚫 AdBlock DNS (AdGuard)", "🚫 DNS حجب الإعلانات (AdGuard)"), L("AdGuard DNS (94.140.14.14 / 94.140.15.15) — blocks ads & trackers", "يحجب الإعلانات والمتتبعات عبر AdGuard DNS (94.140.14.14 / 94.140.15.15)"), "confirm", () => ApplyDns("94.140.14.14", "94.140.15.15", SelectedNicName()), false, 225));
             dnsBar.Children.Add(MakeBtn(L("Auto DNS (DHCP)", "DNS تلقائي"), L("Restore router automatic DNS", "استعادة DNS التلقائي"), "confirm", () =>
             {
-                if (Confirm(L("Reset DNS to DHCP?", "إعادة DNS للوضع التلقائي؟")))
-                    SystemEngine.RunPowerShell("Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses }; ipconfig /flushdns", "Reset DNS");
+                string nic = SelectedNicName();
+                bool useSingle = !string.IsNullOrWhiteSpace(nic) && ItEngineerEngine.IsSafeAdapterName(nic);
+                string msg = useSingle
+                    ? L($"Reset DNS to DHCP on '{nic}'?", $"إعادة DNS للوضع التلقائي على الكرت '{nic}'؟")
+                    : L("Reset DNS to DHCP on all active adapters?", "إعادة DNS للوضع التلقائي على جميع الكروت النشطة؟");
+                if (Confirm(msg))
+                {
+                    string ps = useSingle
+                        ? $"Set-DnsClientServerAddress -InterfaceAlias '{nic.Replace("'", "''")}' -ResetServerAddresses; ipconfig /flushdns; Write-Host 'DNS Reset!' -ForegroundColor Green"
+                        : "Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses }; ipconfig /flushdns; Write-Host 'DNS Reset!' -ForegroundColor Green";
+                    SystemEngine.RunPowerShell(ps, "Reset DNS");
+                }
             }, false, 155));
             sp.Children.Add(dnsBar);
 
@@ -110,14 +164,14 @@ namespace MouAlaCare
             }
 
             row.Children.Add(hostBox);
-            row.Children.Add(MakeBtn(L("🔎 Test IT Ports", "🔎 فحص البورتات"), L("Tests TCP 80, 443, 445 (SMB), 3389 (RDP), 9100 (Printer)", "يفحص بورتات 80 و 443 و 445 و 3389 و 9100"), "safe", async () =>
+            row.Children.Add(MakeBtnAsync(L("🔎 Test IT Ports", "🔎 فحص البورتات"), L("Tests TCP 80, 443, 445 (SMB), 3389 (RDP), 9100 (Printer)", "يفحص بورتات 80 و 443 و 445 و 3389 و 9100"), "safe", async () =>
             {
                 if (!ValidateHost(out string h)) return;
                 outBox.Text = L("Testing ports...", "جارٍ فحص البورتات...");
                 outBox.Text = await ItEngineerEngine.TestTcpPortsAsync(h, new[] { 80, 443, 445, 3389, 9100 });
             }, true, 165));
 
-            row.Children.Add(MakeBtn("Ping (4x)", L("Run 4-sample ping test", "اختبار Ping سريع"), "safe", async () =>
+            row.Children.Add(MakeBtnAsync("Ping (4x)", L("Run 4-sample ping test", "اختبار Ping سريع"), "safe", async () =>
             {
                 if (!ValidateHost(out string h)) return;
                 outBox.Text = L("Pinging...", "جارٍ الفحص...");
@@ -147,10 +201,25 @@ namespace MouAlaCare
             return sp;
         }
 
-        private void ApplyDns(string p1, string p2)
+        private void ApplyDns(string p1, string p2, string selectedAdapter = null)
         {
-            if (!Confirm(L($"Set active adapters DNS to {p1}, {p2}?", $"تغيير DNS إلى {p1}, {p2}؟"))) return;
-            SystemEngine.RunPowerShell($"Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object {{ Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses @('{p1}','{p2}') }}; ipconfig /flushdns; Write-Host 'DNS Updated!' -ForegroundColor Green", "Set DNS");
+            // Defense in depth: DNS values must be literal IP addresses, never PowerShell fragments.
+            if (!System.Net.IPAddress.TryParse(p1, out _) || !System.Net.IPAddress.TryParse(p2, out _))
+            {
+                ShowToast(L("Invalid DNS server address.", "عنوان خادم DNS غير صالح."), isError: true);
+                return;
+            }
+            bool useSingle = !string.IsNullOrWhiteSpace(selectedAdapter) && ItEngineerEngine.IsSafeAdapterName(selectedAdapter);
+            string prompt = useSingle
+                ? L($"Set DNS on selected adapter '{selectedAdapter}' to {p1}, {p2}?", $"تغيير DNS على الكرت المحدد '{selectedAdapter}' إلى {p1}, {p2}؟")
+                : L($"Set all active adapters DNS to {p1}, {p2}?", $"تغيير DNS على جميع الكروت النشطة إلى {p1}, {p2}؟");
+            if (!Confirm(prompt)) return;
+
+            string ps = useSingle
+                ? $"Set-DnsClientServerAddress -InterfaceAlias '{selectedAdapter.Replace("'", "''")}' -ServerAddresses @('{p1}','{p2}'); ipconfig /flushdns; Write-Host 'DNS Updated on {selectedAdapter.Replace("'", "''")}!' -ForegroundColor Green"
+                : $"Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object {{ Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses @('{p1}','{p2}') }}; ipconfig /flushdns; Write-Host 'DNS Updated!' -ForegroundColor Green";
+            SystemEngine.RunPowerShell(ps, "Set DNS");
+            Log($"DNS updated to {p1}, {p2}" + (useSingle ? $" on {selectedAdapter}" : " on all Up adapters"));
         }
         #endregion
 
@@ -291,7 +360,7 @@ namespace MouAlaCare
                 sp.Children.Add(_secConnectionsGrid);
 
                 var tools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-                tools.Children.Add(MakeBtn(L("↻ Refresh Connections", "↻ تحديث الاتصالات"), L("Re-runs netstat -ano ESTABLISHED", "يعيد فحص الاتصالات النشطة الآن"), "safe", async () =>
+                tools.Children.Add(MakeBtnAsync(L("↻ Refresh Connections", "↻ تحديث الاتصالات"), L("Re-runs netstat -ano ESTABLISHED", "يعيد فحص الاتصالات النشطة الآن"), "safe", async () =>
                 {
                     _cachedConnections = await Task.Run(() => SecurityAuditEngine.GetEstablishedConnections());
                     if (_secConnectionsGrid != null) _secConnectionsGrid.ItemsSource = _cachedConnections;
@@ -304,8 +373,9 @@ namespace MouAlaCare
                     {
                         Clipboard.SetText(row.RemoteIpOnly);
                         Log(L("Copied IP: ", "تم نسخ IP: ") + row.RemoteIpOnly);
+                        ShowToast(L("Remote IP copied.", "تم نسخ عنوان IP الخارجي."));
                     }
-                    else MessageBox.Show(L("Select a connection row first.", "اختر اتصالاً من الجدول أولاً."), "MouAla Care");
+                    else ShowToast(L("Select a connection row first.", "اختر اتصالاً من الجدول أولاً."), isError: true);
                 }, false, 195));
 
                 tools.Children.Add(MakeBtn(L("✖ Kill Selected Process", "✖ إنهاء العملية المحددة"), L("Terminates the process owning the selected connection", "يغلق البرنامج المرتبط بهذا الاتصال فوراً"), "danger", () =>

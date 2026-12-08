@@ -1,0 +1,486 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Microsoft.Win32;
+using MouAlaCare.Models;
+using MouAlaCare.Services;
+
+namespace MouAlaCare
+{
+    public partial class MainWindow
+    {
+        #region SECTION 6: MANAGE, DRIVERS, LICENSE & SETTINGS (ALL ASYNC)
+        private UIElement BuildDriversAppsPage()
+        {
+            var sp = new StackPanel();
+            sp.Children.Add(MakeSectionHeader(L("Drivers & Software Maintenance (Winget / WHQL)", "التعريفات وتحديث البرامج (Winget / WHQL)")));
+
+            var wp = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            wp.Children.Add(MakeBtn(L("🔍 Check Driver Updates (Safe)", "🔍 فحص التعريفات المتاحة (آمن)"), L("Lists available Windows Update WHQL drivers WITHOUT auto-installing so you can review first", "يعرض قائمة تحديثات التعريفات المتاحة من Windows Update فقط بدون تثبيت إجباري"), "safe", () =>
+            {
+                SystemEngine.RunPowerShell("$s=New-Object -ComObject Microsoft.Update.Session; $r=$s.CreateUpdateSearcher().Search(\"IsInstalled=0 and Type='Driver'\"); if($r.Updates.Count -eq 0){Write-Host 'All drivers are up to date!' -ForegroundColor Green} else { Write-Host ('Available Drivers (' + $r.Updates.Count + '):') -ForegroundColor Cyan; foreach($u in $r.Updates){ Write-Host (' - ' + $u.Title) -ForegroundColor Yellow }; Write-Host 'Open Windows Optional Updates to install only the drivers you choose.' -ForegroundColor Green }", "Check Driver Updates");
+            }, true, 230));
+            wp.Children.Add(MakeBtn(L("⚙ Optional Driver Updates", "⚙ التحديثات الاختيارية لويندوز"), L("Opens Windows Optional Updates so you choose which drivers to install", "يفتح صفحة التحديثات الاختيارية في ويندوز لتختار التعريفات بنفسك"), "safe", () => SystemEngine.RunTool("ms-settings:windowsupdate-optionalupdates"), false, 225));
+            wp.Children.Add(MakeBtn(L("💾 Backup All Drivers", "💾 نسخ احتياطي للتعريفات"), L("Exports third-party drivers using pnputil /export-driver", "يصدّر كل التعريفات الخارجية لمجلد تختاره"), "safe", () =>
+            {
+                var dlg = new OpenFolderDialog { Title = L("Choose destination folder for driver backup", "اختر مجلد حفظ النسخة الاحتياطية للتعريفات") };
+                if (dlg.ShowDialog() == true) SystemEngine.RunConsoleTool("pnputil.exe", new[] { "/export-driver", "*", dlg.FolderName }, "Driver Backup");
+            }, false, 200));
+            wp.Children.Add(MakeBtn(L("⬆ Winget Upgrade All", "⬆ تحديث البرامج (Winget)"), L("Runs winget upgrade --all --include-unknown", "يحدّث كل البرامج تلقائياً عبر Winget"), "confirm", () =>
+            {
+                if (Confirm(L("Upgrade all installed apps via Winget?", "تحديث كل البرامج عبر Winget؟")))
+                    SystemEngine.RunConsoleTool("winget.exe", new[] { "upgrade", "--all", "--include-unknown", "--accept-package-agreements", "--accept-source-agreements" }, "Winget Upgrade All");
+            }, false, 205));
+            wp.Children.Add(MakeBtn(L("📦 Programs (appwiz.cpl)", "📦 إزالة البرامج (appwiz)"), L("Opens classic Programs & Features", "يفتح البرامج والميزات الكلاسيكية"), "safe", () => SystemEngine.RunTool("control.exe", "appwiz.cpl"), false, 195));
+            wp.Children.Add(MakeBtn(L("Device Manager", "إدارة الأجهزة"), L("Opens devmgmt.msc", "يفتح إدارة الأجهزة"), "safe", () => SystemEngine.RunTool("devmgmt.msc"), false, 160));
+            sp.Children.Add(wp);
+
+            sp.Children.Add(MakeSectionHeader(L("📦 Winget Package Manager (Catalog / Import / Sources)", "📦 إدارة حزم Winget (كتالوج البرامج / الاستيراد / المصادر)")));
+            var wgWp = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+
+            wgWp.Children.Add(MakeBtn(
+                L("🛒 Winget App Catalog (WinUtil)", "🛒 كتالوج البرامج المصنّف (WinUtil)"),
+                L("Opens categorized Winget app catalog with descriptions & 1-click batch install", "يفتح نافذة جديدة فيها أشهر برامج Winget مقسمة في تبويبات مع شرح تخصص كل برنامج وتثبيتها دفعة واحدة"),
+                "safe", () =>
+                {
+                    var catWin = new WingetCatalogWindow(_settings.IsArabic) { Owner = this };
+                    catWin.ShowDialog();
+                }, true, 255));
+
+            wgWp.Children.Add(MakeBtn(
+                L("📥 Import Apps (JSON)", "📥 تثبيت البرامج من ملف (Import)"),
+                L("Reinstalls all apps from a JSON file (winget import -i C:\\programs.json)", "يعيد تثبيت جميع البرامج بعد الفورمات من ملف JSON عبر winget import -i"),
+                "confirm", () =>
+                {
+                    var dlg = new OpenFileDialog
+                    {
+                        Title = L("Select Winget programs JSON file", "اختر ملف البرامج (programs.json)"),
+                        Filter = "JSON Files (*.json)|*.json|All Files (*.*)|*.*",
+                        FileName = System.IO.File.Exists(@"C:\programs.json") ? @"C:\programs.json" : "programs.json"
+                    };
+                    if (dlg.ShowDialog() == true && Confirm(L($"Import and install all apps from:\n{dlg.FileName}?", $"إعادة تثبيت جميع البرامج من الملف:\n{dlg.FileName}؟")))
+                    {
+                        SystemEngine.RunConsoleTool("winget.exe", new[] { "import", "-i", dlg.FileName, "--accept-package-agreements", "--accept-source-agreements" }, "Winget Import");
+                        Log("Started winget import from: " + dlg.FileName);
+                    }
+                }, true, 235));
+
+            wgWp.Children.Add(MakeBtn(
+                L("📤 Export Apps (JSON)", "📤 تصدير قائمة البرامج (Export)"),
+                L("Saves installed apps list to JSON (winget export -o) before formatting", "يحفظ قائمة برامجك الحالية في ملف JSON قبل الفورمات عبر winget export"),
+                "safe", () =>
+                {
+                    var dlg = new SaveFileDialog
+                    {
+                        Title = L("Save Winget programs list", "حفظ قائمة البرامج"),
+                        Filter = "JSON Files (*.json)|*.json",
+                        FileName = "programs.json"
+                    };
+                    if (dlg.ShowDialog() == true)
+                    {
+                        SystemEngine.RunConsoleTool("winget.exe", new[] { "export", "-o", dlg.FileName }, "Winget Export");
+                        Log("Started winget export to: " + dlg.FileName);
+                    }
+                }, false, 225));
+
+            wgWp.Children.Add(MakeBtn(
+                L("🔄 Update Sources", "🔄 تحديث قاعدة بيانات Winget"),
+                L("Runs winget source update to fetch latest packages", "يحدّث قاعدة بيانات ومصادر Winget لجلب أحدث البرامج"),
+                "safe", () => SystemEngine.RunCmd("winget source update", "Winget Source Update"), false, 220));
+
+            wgWp.Children.Add(MakeBtn(
+                L("⚙ Winget Settings", "⚙ إعدادات Winget"),
+                L("Opens Winget configuration file (winget settings)", "يفتح ملف إعدادات Winget لتخصيصها"),
+                "safe", () => SystemEngine.RunCmd("winget settings", "Winget Settings"), false, 185));
+
+            wgWp.Children.Add(MakeBtn(
+                L("❓ Winget Help", "❓ مساعدة Winget (--help)"),
+                L("Displays all available Winget commands (winget --help)", "يعرض قائمة المساعدة وجميع أوامر Winget المتاحة"),
+                "safe", () => SystemEngine.RunCmd("winget --help", "Winget Help"), false, 195));
+
+            wgWp.Children.Add(MakeBtnAsync(
+                L("📄 Export All Winget (.txt)", "📄 حفظ كل برامج Winget في ملف"),
+                L("Exports full winget search list to Documents\\MouAlaCare\\winget_all_apps.txt", "يحفظ قائمة كل برامج Winget المتاحة في ملف نصي لسهولة البحث"),
+                "safe", async () =>
+                {
+                    string outTxt = System.IO.Path.Combine(SystemEngine.GetReportsDirectory(), "winget_all_apps.txt");
+                    var res = await RunWithLoadingAsync(
+                        L("Exporting Winget catalog...", "جاري تصدير قائمة برامج Winget..."),
+                        () => Task.Run(() => SystemEngine.RunHidden("winget.exe", "search \"\" --accept-source-agreements", 45000, System.Text.Encoding.UTF8)));
+                    System.IO.File.WriteAllText(outTxt, res.StdOut ?? "", new System.Text.UTF8Encoding(true));
+                    Log("Exported Winget catalog to: " + outTxt);
+                    ShowToast(L("Saved winget_all_apps.txt", "تم حفظ قائمة برامج Winget بنجاح"));
+                    SystemEngine.RunConsoleTool("notepad.exe", new[] { outTxt }, "Winget Catalog");
+                }, false, 235));
+
+            sp.Children.Add(wgWp);
+
+            // Live Winget Search & Smart Auto-Complete Install Card
+            var wgCard = new Border { Style = (Style)FindResource("McCard"), Margin = new Thickness(0, 0, 0, 12) };
+            var wgStack = new StackPanel();
+            var wgStatus = new TextBlock
+            {
+                Text = L("Type an app name (e.g. chrome, vlc, 7zip) or exact ID (e.g. Google.Chrome) then press Enter or Search.",
+                         "اكتب اسم البرنامج (مثل chrome أو vlc أو 7zip) أو الـ ID مباشرة (مثل Google.Chrome) واضغط Enter أو بحث."),
+                Foreground = (Brush)FindResource("MutedBrush"),
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 0, 8),
+                TextWrapping = TextWrapping.Wrap
+            };
+            wgStack.Children.Add(wgStatus);
+
+            var wgRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var wgBox = new TextBox
+            {
+                Style = (Style)FindResource("McTextBox"),
+                Width = 280,
+                Height = 40,
+                Margin = new Thickness(0, 0, 10, 8),
+                ToolTip = L("App name or Winget ID (e.g. Google.Chrome)", "اسم البرنامج أو كود ID مثل Google.Chrome")
+            };
+            var wgGrid = new DataGrid { Style = (Style)FindResource("McDataGrid"), Height = 190 };
+            wgGrid.Columns.Add(new DataGridTextColumn { Header = L("App Name", "اسم البرنامج"), Binding = new System.Windows.Data.Binding("Name"), Width = 240 });
+            wgGrid.Columns.Add(new DataGridTextColumn { Header = "Winget ID", Binding = new System.Windows.Data.Binding("Id"), Width = 240 });
+            wgGrid.Columns.Add(new DataGridTextColumn { Header = L("Version", "الإصدار"), Binding = new System.Windows.Data.Binding("Version"), Width = 115 });
+            wgGrid.Columns.Add(new DataGridTextColumn { Header = L("Source", "المصدر"), Binding = new System.Windows.Data.Binding("Source"), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+
+            async Task RunWgSearchAsync()
+            {
+                string q = SystemEngine.SanitizeWingetInput(wgBox.Text);
+                if (string.IsNullOrWhiteSpace(q))
+                {
+                    ShowToast(L("Enter an app name or ID first.", "اكتب اسم البرنامج أو الـ ID أولاً."), isError: true);
+                    return;
+                }
+                wgStatus.Foreground = (Brush)FindResource("AccentBrush");
+                wgStatus.Text = L($"Searching Winget for '{q}'...", $"جارٍ البحث في Winget عن '{q}'...");
+                var results = await Task.Run(() => SystemEngine.SearchWingetApps(q));
+                wgGrid.ItemsSource = results;
+                if (results.Count > 0)
+                {
+                    wgGrid.SelectedIndex = 0;
+                    wgStatus.Foreground = (Brush)FindResource("GoodBrush");
+                    wgStatus.Text = L($"Found {results.Count} match(es). Double-click a row or click 'Install Selected'.",
+                                      $"تم العثور على {results.Count} نتيجة. انقر مرتين على البرنامج أو اضغط 'تثبيت المحدد'.");
+                }
+                else
+                {
+                    wgStatus.Foreground = (Brush)FindResource("WarnBrush");
+                    wgStatus.Text = L($"No matches found for '{q}'. Try a shorter keyword or run 'Update Sources'.",
+                                      $"لم يتم العثور على نتائج لـ '{q}'. جرّب كلمة أقصر أو اضغط 'تحديث قاعدة بيانات Winget'.");
+                }
+            }
+
+            void InstallWingetTarget(string target, bool isExactId)
+            {
+                string clean = SystemEngine.SanitizeWingetInput(target);
+                if (string.IsNullOrWhiteSpace(clean))
+                {
+                    ShowToast(L("Select an app from the table or type its name/ID.", "اختر برنامجاً من الجدول أو اكتب اسمه/الـ ID."), isError: true);
+                    return;
+                }
+                if (isExactId && !SystemEngine.IsSafeWingetId(clean))
+                {
+                    ShowToast(L("Invalid Winget package ID.", "معرّف حزمة Winget غير صالح."), isError: true);
+                    return;
+                }
+                string[] args = isExactId
+                    ? new[] { "install", "--id", clean, "-e", "--accept-package-agreements", "--accept-source-agreements" }
+                    : new[] { "install", clean, "--accept-package-agreements", "--accept-source-agreements" };
+                string preview = "winget " + string.Join(" ", args);
+                if (Confirm(L($"Run command:\n{preview}?", $"تنفيذ أمر التثبيت:\n{preview}؟")))
+                {
+                    SystemEngine.RunConsoleTool("winget.exe", args, "Winget Install - " + clean);
+                    Log("Winget install (direct): " + clean);
+                }
+            }
+
+            wgBox.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+                    _ = RunWgSearchAsync();
+                }
+            };
+
+            wgGrid.MouseDoubleClick += (s, e) =>
+            {
+                if (wgGrid.SelectedItem is WingetAppRow row)
+                    InstallWingetTarget(row.Id, true);
+            };
+
+            wgRow.Children.Add(wgBox);
+            wgRow.Children.Add(MakeBtn(L("🔍 Search Winget", "🔍 بحث في Winget"), L("Searches Winget and lists matching apps & IDs", "يبحث في Winget ويعرض البرامج المطابقة مع الـ ID الخاص بها"), "safe", () => _ = RunWgSearchAsync(), true, 165));
+            wgRow.Children.Add(MakeBtn(L("⬇ Install Selected", "⬇ تثبيت المحدد"), L("Installs the selected app using its exact Winget ID (--id -e)", "يثبّت البرنامج المحدد من الجدول باستخدام كود ID الدقيق"), "confirm", () =>
+            {
+                if (wgGrid.SelectedItem is WingetAppRow row) InstallWingetTarget(row.Id, true);
+                else ShowToast(L("Select a row from the search results first.", "اختر برنامجاً من نتائج البحث أولاً."), isError: true);
+            }, false, 175));
+            wgRow.Children.Add(MakeBtn(L("⚡ Direct Install", "⚡ تثبيت مباشر"), L("Auto-completes winget install --id (if ID) or winget install (if name) from the search box", "يكمل أمر التثبيت تلقائياً من مربع البحث سواء كتبت الاسم أو الـ ID"), "confirm", () =>
+            {
+                string raw = SystemEngine.SanitizeWingetInput(wgBox.Text);
+                bool looksLikeId = raw.Contains('.') && !raw.Contains(' ');
+                InstallWingetTarget(raw, looksLikeId);
+            }, false, 165));
+
+            wgStack.Children.Add(wgRow);
+            wgStack.Children.Add(wgGrid);
+            wgCard.Child = wgStack;
+            sp.Children.Add(wgCard);
+
+            var drvHdr = MakeSectionHeader(L("Installed Signed Drivers (Loading...)", "التعريفات المثبّتة (جارٍ التحميل...)"));
+            sp.Children.Add(drvHdr);
+
+            var grid = new DataGrid { Style = (Style)FindResource("McDataGrid"), Height = 360 };
+            grid.Columns.Add(new DataGridTextColumn { Header = L("Device", "الجهاز"), Binding = new System.Windows.Data.Binding("Device"), Width = 280 });
+            grid.Columns.Add(new DataGridTextColumn { Header = L("Signature", "التوقيع"), Binding = new System.Windows.Data.Binding("Status"), Width = 120 });
+            grid.Columns.Add(new DataGridTextColumn { Header = L("Provider", "المزود"), Binding = new System.Windows.Data.Binding("Provider"), Width = 180 });
+            grid.Columns.Add(new DataGridTextColumn { Header = L("Version", "الإصدار"), Binding = new System.Windows.Data.Binding("Version"), Width = 120 });
+            grid.Columns.Add(new DataGridTextColumn { Header = L("Date", "التاريخ"), Binding = new System.Windows.Data.Binding("Date"), Width = 100 });
+            grid.Columns.Add(new DataGridTextColumn { Header = "INF", Binding = new System.Windows.Data.Binding("Inf"), Width = 110 });
+            sp.Children.Add(grid);
+
+            _ = Task.Run(() => SystemEngine.GetDrivers()).ContinueWith(t =>
+            {
+                if (t.IsCompletedSuccessfully)
+                {
+                    Dispatcher.Invoke(() =>
+                    {
+                        grid.ItemsSource = t.Result;
+                        drvHdr.Text = L($"Installed Signed Drivers ({t.Result.Count} drivers)", $"التعريفات المثبّتة ({t.Result.Count} تعريف)");
+                    });
+                }
+            });
+
+            return sp;
+        }
+
+        private UIElement BuildLicensePage()
+        {
+            var sp = new StackPanel();
+            sp.Children.Add(MakeSectionHeader(L("🔑 Windows & Office License Diagnostics & System Reports", "🔑 فحص تراخيص ويندوز وأوفيس وتصدير التقارير")));
+
+            var wpAct = new WrapPanel();
+            wpAct.Children.Add(MakeBtn(L("🔎 Windows License (slmgr)", "🔎 تفاصيل ترخيص ويندوز"), L("Runs slmgr.vbs /dlv & /xpr", "يعرض تفاصيل تفعيل ويندوز الرسمية"), "safe",
+                () => SystemEngine.RunPowerShell("cscript //nologo \"$env:WINDIR\\System32\\slmgr.vbs\" /dlv; cscript //nologo \"$env:WINDIR\\System32\\slmgr.vbs\" /xpr", "Windows License"), true, 225));
+            wpAct.Children.Add(MakeBtn(L("📦 Office Status (OSPP)", "📦 حالة ترخيص أوفيس"), L("Finds OSPP.VBS and checks Office activation", "يفحص تفعيل أوفيس عبر OSPP.VBS"), "safe",
+                () => SystemEngine.RunPowerShell("$p=Get-ChildItem 'C:\\Program Files\\Microsoft Office','C:\\Program Files (x86)\\Microsoft Office' -Filter OSPP.VBS -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1; if($p){cscript //nologo $p.FullName /dstatus} else {Write-Host 'OSPP.VBS not found' -ForegroundColor Yellow}", "Office OSPP"), false, 210));
+            wpAct.Children.Add(MakeBtn(L("⚙ Activation Settings", "⚙ إعدادات التفعيل"), L("Opens ms-settings:activation", "يفتح صفحة تفعيل ويندوز"), "safe",
+                () => SystemEngine.RunTool("ms-settings:activation"), false, 195));
+            wpAct.Children.Add(MakeBtn(L("📋 Client Work Report (PDF)", "📋 تقرير شغل للعميل (PDF)"), L("Exports printable session report for client handover", "يصدّر تقرير شغل احترافي قابل للطباعة/PDF لتسليمه للعميل"), "safe", () => _ = ExportClientWorkReportAsync(), false, 225));
+            wpAct.Children.Add(MakeBtn(L("📄 Export System Report (PDF)", "📄 تصدير تقرير النظام (PDF)"), L("Exports hardware, identity, health & SMART report as PDF to Documents\\MouAlaCare", "يصدّر تقريراً شاملاً للجهاز بصيغة PDF"), "safe",
+                () => _ = ExportSystemPdfReportAsync(), false, 235));
+            wpAct.Children.Add(MakeBtn(L("📂 Open Reports Folder", "📂 فتح مجلد التقارير"), L("Opens Documents\\MouAlaCare", "يفتح مجلد التقارير المحفوظة"), "safe",
+                () => SystemEngine.RunTool("explorer.exe", SystemEngine.GetReportsDirectory()), false, 195));
+            sp.Children.Add(wpAct);
+
+            var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 12) };
+            var keyBox = new TextBox { Style = (Style)FindResource("McTextBox"), Width = 310, Margin = new Thickness(0, 0, 10, 0), Text = "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" };
+            keyRow.Children.Add(keyBox);
+            keyRow.Children.Add(MakeBtn(L("🔑 Install Product Key", "🔑 تثبيت مفتاح رسمي"), L("Runs slmgr /ipk + /ato with your official Windows key", "يثبّت مفتاح ويندوز الرسمي ويفعّله"), "confirm", () =>
+            {
+                string k = keyBox.Text.Trim().ToUpperInvariant();
+                if (!System.Text.RegularExpressions.Regex.IsMatch(k, @"^[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}$")) { MessageBox.Show(L("Enter a valid 25-character key.", "أدخل مفتاحاً صحيحاً من 25 خانة."), "MouAla Care"); return; }
+                if (Confirm(L("Install and activate this Windows product key?", "تثبيت وتفعيل هذا المفتاح؟")))
+                    SystemEngine.RunPowerShell($"cscript //nologo \"$env:WINDIR\\System32\\slmgr.vbs\" /ipk {k}; cscript //nologo \"$env:WINDIR\\System32\\slmgr.vbs\" /ato", "Install Key");
+            }, false, 210));
+            sp.Children.Add(keyRow);
+
+            sp.Children.Add(MakeSectionHeader(L("Detected Local Windows License & BIOS OEM Key", "حالة تفعيل ويندوز ومفتاح OEM في BIOS")));
+            var card = new Border { Style = (Style)FindResource("McCard") };
+            var info = new StackPanel();
+            var edTxt = new TextBlock { Text = L("Reading license info...", "جارٍ قراءة بيانات الترخيص..."), Foreground = (Brush)FindResource("ForeBrush"), FontSize = 14, FontWeight = FontWeights.Bold };
+            var stTxt = new TextBlock { Text = "", Foreground = (Brush)FindResource("MutedBrush"), FontSize = 12.5, Margin = new Thickness(0, 4, 0, 8) };
+            var oemTxt = new TextBlock { Text = "", Foreground = (Brush)FindResource("AccentBrush"), FontFamily = new FontFamily("Consolas"), FontSize = 13.5, Margin = new Thickness(0, 0, 0, 10) };
+            var bRow = new WrapPanel();
+
+            info.Children.Add(edTxt);
+            info.Children.Add(stTxt);
+            info.Children.Add(oemTxt);
+            info.Children.Add(bRow);
+            card.Child = info;
+            sp.Children.Add(card);
+
+            _ = Task.Run(() => SystemEngine.GetLicenseInfo()).ContinueWith(t =>
+            {
+                if (t.IsCompletedSuccessfully)
+                {
+                    var lic = t.Result;
+                    Dispatcher.Invoke(() =>
+                    {
+                        edTxt.Text = $"Windows: {lic.WindowsEdition}";
+                        stTxt.Text = $"Status: {lic.WindowsStatus}  |  Installed Key Suffix: {lic.PartialKey}";
+                        oemTxt.Text = string.IsNullOrEmpty(lic.OemKey)
+                            ? L("No OEM key found in BIOS (Digital License may be active)", "لا يوجد مفتاح OEM في BIOS (قد يكون التفعيل رقمياً)")
+                            : "OEM Key: •••••-•••••-•••••-•••••-" + lic.OemKey.Substring(Math.Max(0, lic.OemKey.Length - 5));
+
+                        if (!string.IsNullOrEmpty(lic.OemKey))
+                        {
+                            bRow.Children.Add(MakeBtn(L("👁 Reveal OEM Key", "👁 إظهار مفتاح OEM"), L("Shows full BIOS OEM key on screen", "يعرض مفتاح OEM الكامل"), "confirm", () => oemTxt.Text = "OEM Key: " + lic.OemKey, false, 175));
+                            bRow.Children.Add(MakeBtn(L("📋 Copy OEM Key", "📋 نسخ مفتاح OEM"), L("Copies BIOS OEM key to clipboard", "ينسخ مفتاح OEM للحافظة"), "confirm", () => { Clipboard.SetText(lic.OemKey); Log("OEM key copied."); ShowToast(L("BIOS OEM key copied.", "تم نسخ مفتاح OEM للحافظة.")); }, false, 175));
+                        }
+                    });
+                }
+            });
+
+            return sp;
+        }
+
+        private async Task ExportClientWorkReportAsync()
+        {
+            Log(L("Generating printable Client Work Report...", "جارٍ إنشاء تقرير العمليات للعميل..."));
+            bool isAr = _settings.IsArabic;
+            List<string> snapshotLog;
+            lock (_sessionLog) { snapshotLog = new List<string>(_sessionLog); }
+            string path = await RunWithLoadingAsync(
+                L("Generating Client Work Report...", "جاري إنشاء تقرير عمليات العميل..."),
+                () => Task.Run(() =>
+                {
+                    var id = _cachedIdentity ?? ItEngineerEngine.GetPcIdentitySummary(isAr);
+                    return SystemEngine.ExportClientSessionReport(id, snapshotLog, isAr);
+                }));
+            Log(L("Exported Client Report: ", "تم تصدير تقرير العميل: ") + path);
+            ShowToast(L("Client report exported.", "تم تصدير تقرير العميل بنجاح."));
+            SystemEngine.RunTool(path);
+        }
+
+        private async Task ExportSystemPdfReportAsync()
+        {
+            Log(L("Generating full PDF system report...", "جارٍ إنشاء تقرير النظام الشامل (PDF)..."));
+            bool isAr = _settings.IsArabic;
+            var res = await RunWithLoadingAsync(
+                L("Generating System Report (PDF)...", "جاري إنشاء تقرير النظام الشامل (PDF)..."),
+                () => Task.Run(() =>
+                {
+                    var snap = _lastSnap ?? SystemEngine.SampleHardware();
+                    var id = _cachedIdentity ?? ItEngineerEngine.GetPcIdentitySummary(isAr);
+                    var disks = MaintenanceEngine.GetDiskSmartInfo(isAr);
+                    return SystemEngine.ExportFullPdfReport(snap, id, _lastFindings, disks, isAr);
+                }));
+            Log(L("Exported system report: ", "تم تصدير تقرير النظام: ") + res.FilePath);
+            ShowToast(res.IsPdf
+                ? L("System PDF report exported.", "تم تصدير تقرير النظام (PDF) بنجاح.")
+                : L("Saved printable report (click Print -> Save as PDF).", "تم حفظ التقرير القابل للطباعة (اضغط طباعة -> حفظ كـ PDF)."));
+            SystemEngine.RunTool(res.FilePath);
+        }
+
+        private UIElement BuildSettingsPage()
+        {
+            var sp = new StackPanel();
+            sp.Children.Add(MakeSectionHeader(L("Appearance, Preferences & Utilities", "المظهر والإعدادات والأدوات السريعة")));
+
+            var card = new Border { Style = (Style)FindResource("McCard"), Margin = new Thickness(0, 0, 0, 12) };
+            var inner = new StackPanel();
+            inner.Children.Add(new TextBlock { Text = $"MouAla Care v{SystemEngine.AppVersion} (IT Pro — Hardened Edition) • .NET 8 LTS Pure WPF", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = (Brush)FindResource("AccentBrush") });
+            inner.Children.Add(new TextBlock { Text = L("Portable, Defender-friendly, zero background tray lock. Settings saved in %LOCALAPPDATA%\\MouAlaCare\\settings.json.", "نسخة محمولة وخفيفة متوافقة مع Defender بدون تعليق في شريط المهام. تُحفظ الإعدادات في %LOCALAPPDATA%\\MouAlaCare\\settings.json."), Foreground = (Brush)FindResource("MutedBrush"), Margin = new Thickness(0, 4, 0, 14), TextWrapping = TextWrapping.Wrap });
+
+            var wp1 = new WrapPanel();
+            wp1.Children.Add(MakeBtn(L("🌐 Language: العربية / EN", "🌐 اللغة: عربي / EN"), L("Switches UI language and direction", "يبدّل لغة الواجهة واتجاهها فوراً"), "safe", () => LangBtn_Click(null, null), true, 210));
+            wp1.Children.Add(MakeBtn(_settings.IsDarkTheme ? L("☀ Switch to Light Theme", "☀ التبديل للمظهر الفاتح") : L("🌙 Switch to Dark Theme", "🌙 التبديل للمظهر الداكن"), L("Toggles Dark and Light themes", "يبدّل بين الوضع الليلي والنهاري"), "safe", () => ThemeBtn_Click(null, null), false, 215));
+            wp1.Children.Add(MakeBtn(
+                L($"☕ Coffee Awake [{(_coffeeAwake ? "ON" : "OFF")}]", $"☕ منع النوم [{(_coffeeAwake ? "مفعّل" : "متوقف")}]"),
+                L("Keeps PC & display awake via native Win32 API while MouAla Care is open", "يمنع الجهاز والشاشة من النوم عبر واجهة ويندوز الأصلية طالما البرنامج مفتوح"),
+                "safe", () => ToggleCoffeeAwake(), _coffeeAwake, 215));
+            inner.Children.Add(wp1);
+
+            inner.Children.Add(MakeSectionHeader(L("Accent Color", "لون التمييز الأساسي")));
+            var wpAcc = new WrapPanel();
+            foreach (var acc in new[] { ("Cyan", "سماوي Cyan"), ("Violet", "بنفسجي Violet"), ("Emerald", "زمردي Emerald"), ("Orange", "برتقالي Orange") })
+            {
+                string key = acc.Item1;
+                wpAcc.Children.Add(MakeBtn(L(key, acc.Item2), L("Apply accent color", "تطبيق لون التمييز"), "safe", () =>
+                {
+                    _settings.AccentColor = key;
+                    SystemEngine.SaveSettings(_settings);
+                    ApplyThemeAndAccent();
+                    BuildSidebar();
+                    ShowPage("settings");
+                }, _settings.AccentColor == key, 155));
+            }
+            inner.Children.Add(wpAcc);
+
+            var wpMisc = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            wpMisc.Children.Add(MakeBtn(L("📂 Open Data Folder", "📂 فتح مجلد الإعدادات"), L("Opens %LOCALAPPDATA%\\MouAlaCare", "يفتح مجلد الإعدادات والسجلات"), "safe", () => SystemEngine.RunTool("explorer.exe", SystemEngine.GetDataDirectory()), false, 200));
+            wpMisc.Children.Add(MakeBtn(L("📂 Open Reports Folder", "📂 فتح مجلد التقارير"), L("Opens Documents\\MouAlaCare", "يفتح مجلد التقارير"), "safe", () => SystemEngine.RunTool("explorer.exe", SystemEngine.GetReportsDirectory()), false, 200));
+            wpMisc.Children.Add(MakeBtn(L("💻 Open Admin CMD", "💻 فتح CMD كمسؤول"), L("Opens elevated Command Prompt", "يفتح موجه الأوامر كمسؤول"), "safe", () => SystemEngine.RunTool("cmd.exe"), false, 185));
+            wpMisc.Children.Add(MakeBtn(L("⚡ Open Admin PowerShell", "⚡ فتح PowerShell كمسؤول"), L("Opens elevated PowerShell", "يفتح PowerShell كمسؤول"), "safe", () => SystemEngine.RunTool("powershell.exe"), false, 205));
+            inner.Children.Add(wpMisc);
+
+            card.Child = inner;
+            sp.Children.Add(card);
+
+            // Safe PC Setup Card (Desktop Icons/Ext, Separate Private-Only RDP Toggle, Validated Rename PC)
+            sp.Children.Add(MakeSectionHeader(L("🛠 Quick PC Setup & Remote Desktop (Safe & Reversible)", "🛠 إعدادات الجهاز السريعة وسطح المكتب البعيد (آمنة وقابلة للتراجع)")));
+            var setupCard = new Border { Style = (Style)FindResource("McCard") };
+            var setupStack = new StackPanel();
+            var setupWp = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+
+            setupWp.Children.Add(MakeBtnAsync(
+                L("✨ Post-Format UI Pack (Safe)", "✨ حزمة واجهة ما بعد الفورمات (آمنة)"),
+                L("Shows Desktop icons (This PC/Network/Control Panel) & file extensions only (does NOT touch RDP/Firewall)", "يُظهر أيقونات سطح المكتب وامتدادات الملفات فقط بدون المساس بـ RDP أو الجدار الناري"),
+                "confirm", async () =>
+                {
+                    if (!Confirm(L("Apply Safe UI Pack (Desktop Icons + File Extensions)?", "تطبيق حزمة الواجهة الآمنة (أيقونات سطح المكتب + الامتدادات)؟"))) return;
+                    bool ar = _settings.IsArabic;
+                    string msg = await Task.Run(() => ItEngineerEngine.ApplyPostFormatSafeUiPack(ar));
+                    Log(L("Safe Post-Format UI Pack applied.", "تم تطبيق حزمة الواجهة الآمنة."));
+                    MessageBox.Show(msg, "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Information);
+                }, true, 255));
+
+            bool rdpOn = ItEngineerEngine.IsRdpEnabled();
+            setupWp.Children.Add(MakeBtnAsync(
+                L($"💻 Remote Desktop RDP [{(rdpOn ? "ON - Private" : "OFF")}]", $"💻 سطح المكتب البعيد RDP [{(rdpOn ? "مفعّل - خاص فقط" : "متوقف")}]"),
+                L("Toggles RDP strictly on Private/Domain networks (Public profile stays blocked)", "يفعّل أو يوقف RDP على الشبكات الخاصة والدومين فقط مع إبقاء الشبكات العامة مغلقة"),
+                "danger", async () =>
+                {
+                    bool target = !ItEngineerEngine.IsRdpEnabled();
+                    if (!Confirm(target
+                        ? L("Enable Remote Desktop (RDP) on Private & Domain networks ONLY (Public stays blocked)?", "تفعيل سطح المكتب البعيد (RDP) على الشبكات الخاصة والدومين فقط (الشبكات العامة ستبقى مغلقة)؟")
+                        : L("Disable Remote Desktop (RDP) and close its firewall ports?", "إيقاف سطح المكتب البعيد (RDP) وإغلاق منافذه؟"))) return;
+                    bool ar = _settings.IsArabic;
+                    string msg = await Task.Run(() => ItEngineerEngine.SetRdpEnabled(target, ar));
+                    Log(msg);
+                    MessageBox.Show(msg, "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Information);
+                    ShowPage("settings");
+                }, rdpOn, 275));
+
+            setupStack.Children.Add(setupWp);
+
+            var renRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+            var renBox = new TextBox { Style = (Style)FindResource("McTextBox"), Width = 240, Margin = new Thickness(0, 0, 10, 0), Text = Environment.MachineName };
+            renRow.Children.Add(renBox);
+            renRow.Children.Add(MakeBtn(L("✏ Rename PC", "✏ تغيير اسم الجهاز"), L("Validates Windows NetBIOS rules (1-15 ASCII chars) and runs Rename-Computer", "يتحقق من صحة الاسم حسب قواعد ويندوز ثم يغيّر اسم الجهاز"), "danger", () =>
+            {
+                string nn = renBox.Text.Trim();
+                if (nn.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase))
+                {
+                    ShowToast(L("Enter a different computer name first.", "أدخل اسماً جديداً مختلفاً عن الاسم الحالي."), isError: true);
+                    return;
+                }
+                if (!ItEngineerEngine.IsValidComputerName(nn))
+                {
+                    MessageBox.Show(L("Invalid computer name! Use 1-15 ASCII letters, digits, or hyphens (not all digits).", "اسم غير صالح! استخدم 1-15 حرفاً إنجليزياً أو أرقاماً أو شرطة (-)."), "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                if (Confirm(L($"Rename this PC to '{nn}'? (Restart required)", $"تغيير اسم الجهاز إلى '{nn}'؟ (سيتطلب إعادة تشغيل)")))
+                {
+                    SystemEngine.RunPowerShell($"Rename-Computer -NewName '{nn}' -Force; Write-Host 'Renamed! Restart PC to apply.' -ForegroundColor Green", "Rename PC");
+                    Log("Rename PC requested: " + nn);
+                }
+            }, false, 185));
+            setupStack.Children.Add(renRow);
+            setupCard.Child = setupStack;
+            sp.Children.Add(setupCard);
+            return sp;
+        }
+        #endregion
+
+    }
+}

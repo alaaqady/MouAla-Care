@@ -14,6 +14,7 @@ namespace MouAlaCare.Models
         public string CpuName { get; set; } = "Processor";
         public double CpuLoad { get; set; }
         public string GpuName { get; set; } = "Graphics Adapter";
+        public double? GpuLoadPercent { get; set; }
         public double RamPercent { get; set; }
         public double RamUsedGB { get; set; }
         public double RamTotalGB { get; set; }
@@ -36,27 +37,7 @@ namespace MouAlaCare.Models
         public string DiskSummary { get; set; }
     }
 
-    public class CertificateFileRow
-    {
-        public string FileName { get; set; }
-        public string FilePath { get; set; }
-        public string Subject { get; set; }
-        public string Issuer { get; set; }
-        public string Thumbprint { get; set; }
-        public string ExpiresText { get; set; }
-        public bool IsInstalled { get; set; }
-        public string StatusText { get; set; }
-    }
 
-    public class DeploymentToolRow
-    {
-        public string StepLabel { get; set; }
-        public string Title { get; set; }
-        public string FileName { get; set; }
-        public string FullPath { get; set; }
-        public bool Exists { get; set; }
-        public string StatusText { get; set; }
-    }
 
     public class PrinterInfoRow
     {
@@ -113,6 +94,7 @@ namespace MouAlaCare.Models
         public string TempText { get; set; }
         public string PowerOnHoursText { get; set; }
         public string ErrorsText { get; set; }
+        public string Source { get; set; } = "-";
         public double? TemperatureC { get; set; }
         public int? WearPercent { get; set; }
     }
@@ -140,6 +122,8 @@ namespace MouAlaCare.Models
         public int Pid { get; set; }
         public string Name { get; set; }
         public double MemoryMB { get; set; }
+        public double? CpuPercent { get; set; }
+        public string CpuText => CpuPercent.HasValue ? CpuPercent.Value.ToString("N1") + " %" : "--";
         public int Threads { get; set; }
         public string MemoryText => MemoryMB.ToString("N1") + " MB";
     }
@@ -208,6 +192,10 @@ namespace MouAlaCare.Models
         public string Time { get; set; }
         public string Type { get; set; }
         public string Source { get; set; }
+        public string LogName { get; set; }
+        public string EventId { get; set; }
+        public string Severity { get; set; }
+        public string Assessment { get; set; }
         public string Detail { get; set; }
     }
 
@@ -217,5 +205,112 @@ namespace MouAlaCare.Models
         public string Id { get; set; }
         public string Version { get; set; }
         public string Source { get; set; }
+    }
+
+    public class TweakItem : System.ComponentModel.INotifyPropertyChanged
+    {
+        private bool _isSelected;
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set
+            {
+                if (_isSelected != value)
+                {
+                    _isSelected = value;
+                    PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsSelected)));
+                }
+            }
+        }
+
+        public string Id { get; set; }
+        public string CatKey { get; set; }
+        public string Category { get; set; }
+        public string Name { get; set; }
+        public string Description { get; set; }
+        public string Risk { get; set; } // "safe", "confirm", "danger"
+        public string RiskLabel { get; set; }
+        public bool IsDesktopPreset { get; set; }
+        public bool IsLaptopPreset { get; set; }
+        public bool IsPrivacyUiPreset { get; set; }
+        public bool RequiresExplorerRestart { get; set; }
+
+        private bool _isApplied;
+        public bool IsApplied
+        {
+            get => _isApplied;
+            set
+            {
+                if (_isApplied != value)
+                {
+                    _isApplied = value;
+                    PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsApplied)));
+                    PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(StatusText)));
+                }
+            }
+        }
+
+        private string _statusText = "";
+        public string StatusText
+        {
+            get => _statusText;
+            set
+            {
+                if (_statusText != value)
+                {
+                    _statusText = value;
+                    PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(StatusText)));
+                }
+            }
+        }
+
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+    }
+
+    public class PublicIpInfo
+    {
+        public bool Success { get; set; }
+        public string Ip { get; set; } = "-";
+        public string Country { get; set; } = "-";
+        public string City { get; set; } = "-";
+        public string Isp { get; set; } = "-";
+        public string ActiveVpnAdapter { get; set; } = "";
+        public string Error { get; set; } = "";
+    }
+
+    public class WireGuardTunnelRow
+    {
+        public string Name { get; set; }
+        public string CountryCode { get; set; }
+        public string CountryDisplay { get; set; }
+        public string ConfigPath { get; set; }
+        public string Endpoint { get; set; }
+        public string StateText { get; set; }
+        public bool IsActive { get; set; }
+    }
+
+    public class VpnGateServerRow
+    {
+        public string HostName { get; set; }
+        public string Ip { get; set; }
+        public long Score { get; set; }
+        public int PingMs { get; set; }
+        public string PingText { get; set; }
+        public double SpeedMbps { get; set; }
+        public string SpeedText { get; set; }
+        public string CountryLong { get; set; }
+        public string CountryCode { get; set; }
+        public string CountryDisplay { get; set; }
+        public int Sessions { get; set; }
+        public string OpenVpnBase64 { get; set; }
+    }
+
+    public class WindowsVpnRow
+    {
+        public string Name { get; set; }
+        public string ServerAddress { get; set; }
+        public string TunnelType { get; set; }
+        public string Status { get; set; }
+        public bool IsConnected { get; set; }
     }
 }

@@ -244,9 +244,17 @@ namespace MouAlaCare.Services
             try
             {
                 var procMap = new Dictionary<int, string>();
-                foreach (var p in Process.GetProcesses())
+                Process[] procs = Process.GetProcesses();
+                try
                 {
-                    try { procMap[p.Id] = p.ProcessName; } catch { }
+                    foreach (var p in procs)
+                    {
+                        try { procMap[p.Id] = p.ProcessName; } catch { }
+                    }
+                }
+                finally
+                {
+                    foreach (var p in procs) { try { p.Dispose(); } catch { } }
                 }
 
                 var res = SystemEngine.RunHidden("netstat.exe", "-ano", 10000);

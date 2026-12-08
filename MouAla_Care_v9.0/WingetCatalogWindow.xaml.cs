@@ -341,6 +341,17 @@ namespace MouAlaCare
             var selected = _allApps.Where(a => a.IsSelected).ToList();
             if (selected.Count == 0) return;
 
+            // SECURITY: IDs come from the catalog OR from winget search output; accept only real winget ID syntax
+            var badIds = selected.Where(s => !SystemEngine.IsSafeWingetId(s.Id)).ToList();
+            if (badIds.Count > 0)
+            {
+                MessageBox.Show(_ar
+                    ? "تم استبعاد معرّفات غير صالحة:\n" + string.Join("\n", badIds.Select(b => b.Name))
+                    : "Refusing to install packages with invalid IDs:\n" + string.Join("\n", badIds.Select(b => b.Name)),
+                    "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             string names = string.Join("\n• ", selected.Select(s => $"{s.Name} ({s.Id})"));
             string prompt = _ar
                 ? $"سيتم تثبيت البرامج التالية بالتتابع عبر Winget ({selected.Count} برنامج):\n\n• {names}\n\nهل تريد البدء الآن؟"
@@ -354,8 +365,8 @@ namespace MouAlaCare
             int idx = 1;
             foreach (var app in selected)
             {
-                string safeId = app.Id.Replace("'", "");
-                string safeName = app.Name.Replace("'", "");
+                string safeId = app.Id;   // validated above
+                string safeName = SystemEngine.SanitizeDisplay(app.Name);
                 ps.AppendLine($"Write-Host '[{idx}/{selected.Count}] Installing {safeName} ({safeId})...' -ForegroundColor Yellow");
                 ps.AppendLine($"winget install --id '{safeId}' -e --accept-package-agreements --accept-source-agreements");
                 idx++;

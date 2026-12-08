@@ -7,14 +7,22 @@
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <UseWPF>true</UseWPF>
     <Nullable>disable</Nullable>
+    <!-- PERF: precompiled (ReadyToRun) code -> faster startup; applies on dotnet publish -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <!-- PERF: ship only English + Arabic satellite resources (WPF ships ~40 cultures by default) -->
+    <SatelliteResourceLanguages>en;ar</SatelliteResourceLanguages>
+    <!-- PERF: a single-user desktop tool does not need server GC or background GC threads -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
     <ImplicitUsings>disable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
     <AssemblyName>MouAla_Care</AssemblyName>
     <RootNamespace>MouAlaCare</RootNamespace>
-    <Version>8.0.0</Version>
+    <Version>9.3.1</Version>
     <Product>MouAla Care IT Pro</Product>
-    <Description>MouAla Care v8.0 IT Pro (Lean Edition) - Portable IT Support, Network &amp; System Utility</Description>
+    <Description>MouAla Care v9.3.1 IT Pro (Build &amp; Quality Foundation Phase 5) - Portable IT Support, Network &amp; System Utility</Description>
   </PropertyGroup>
 
   <ItemGroup Condition="Exists('app.ico')">

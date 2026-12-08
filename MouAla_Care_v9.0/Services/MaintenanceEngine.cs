@@ -57,69 +57,116 @@ namespace MouAlaCare.Services
         }
 
         // Tier 1: Direct NVMe SMART/Health Information Log (Log Page 0x02) via IOCTL_STORAGE_QUERY_PROPERTY
-        private static RawSmartMetrics ReadNvmeDirectSmart(int diskNumber)
+        private static RawSmartMetrics ReadNvmeDirectSmart(int diskNumber, StringBuilder diag = null)
         {
             try
             {
                 string devicePath = $@"\\.\PhysicalDrive{diskNumber}";
                 using (var handle = CreateFile(devicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero))
                 {
-                    if (handle == null || handle.IsInvalid) return null;
+                    if (handle == null || handle.IsInvalid)
+                    {
+                        diag?.AppendLine($"  NVMe IOCTL Disk {diskNumber}: CreateFile failed (Win32Error={Marshal.GetLastWin32Error()})");
+                        return null;
+                    }
 
-                    // Try StorageAdapterProtocolSpecificProperty (49) first, then StorageDeviceProtocolSpecificProperty (50)
+                    // Try StorageAdapterProtocolSpecificProperty (49) & StorageDeviceProtocolSpecificProperty (50),
+                    // with NamespaceId = 0 and 0xFFFFFFFF (NVME_NAMESPACE_ALL)
                     foreach (uint propId in new uint[] { 49, 50 })
                     {
-                        byte[] buffer = new byte[1024];
-                        BitConverter.GetBytes(propId).CopyTo(buffer, 0);          // PropertyId
-                        BitConverter.GetBytes(0u).CopyTo(buffer, 4);              // QueryType = PropertyStandardQuery
-                        // STORAGE_PROTOCOL_SPECIFIC_DATA at offset 8 (40 bytes)
-                        BitConverter.GetBytes(3u).CopyTo(buffer, 8);              // ProtocolType = ProtocolTypeNvme (3)
-                        BitConverter.GetBytes(2u).CopyTo(buffer, 12);             // DataType = NVMeDataTypeLogPage (2)
-                        BitConverter.GetBytes(2u).CopyTo(buffer, 16);             // ProtocolDataRequestValue = 0x02 (Health Info)
-                        BitConverter.GetBytes(0u).CopyTo(buffer, 20);             // SubValue = 0
-                        BitConverter.GetBytes(40u).CopyTo(buffer, 24);            // ProtocolDataOffset = 40
-                        BitConverter.GetBytes(512u).CopyTo(buffer, 28);           // ProtocolDataLength = 512
-
-                        if (DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, buffer, buffer.Length, buffer, buffer.Length, out int returned, IntPtr.Zero) && returned >= 560)
+                        foreach (uint subVal in new uint[] { 0u, 0xFFFFFFFFu })
                         {
-                            int dataOffset = 8 + (int)BitConverter.ToUInt32(buffer, 24);
-                            int dataLen = (int)BitConverter.ToUInt32(buffer, 28);
-                            if (dataOffset >= 48 && dataLen >= 176 && dataOffset + dataLen <= buffer.Length)
+                            byte[] inBuf = new byte[1024];
+                            byte[] outBuf = new byte[1024];
+
+                            BitConverter.GetBytes(propId).CopyTo(inBuf, 0);          // PropertyId
+                            BitConverter.GetBytes(0u).CopyTo(inBuf, 4);              // QueryType = PropertyStandardQuery
+                            // STORAGE_PROTOCOL_SPECIFIC_DATA at offset 8 (40 bytes)
+                            BitConverter.GetBytes(3u).CopyTo(inBuf, 8);              // ProtocolType = ProtocolTypeNvme (3)
+                            BitConverter.GetBytes(2u).CopyTo(inBuf, 12);             // DataType = NVMeDataTypeLogPage (2)
+                            BitConverter.GetBytes(2u).CopyTo(inBuf, 16);             // ProtocolDataRequestValue = 0x02 (Health Info)
+                            BitConverter.GetBytes(subVal).CopyTo(inBuf, 20);         // ProtocolDataRequestSubValue
+                            BitConverter.GetBytes(40u).CopyTo(inBuf, 24);            // ProtocolDataOffset = 40
+                            BitConverter.GetBytes(512u).CopyTo(inBuf, 28);           // ProtocolDataLength = 512
+
+                            if (!DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, inBuf, inBuf.Length, outBuf, outBuf.Length, out int returned, IntPtr.Zero))
+                                continue;
+
+                            if (returned < 224) continue;
+
+                            uint outProto = BitConverter.ToUInt32(outBuf, 8);
+                            uint outDataType = BitConverter.ToUInt32(outBuf, 12);
+                            uint relOffset = BitConverter.ToUInt32(outBuf, 24);
+                            uint dataLen = BitConverter.ToUInt32(outBuf, 28);
+                            int dataOffset = 8 + (int)relOffset;
+
+                            if (outProto != 3 || outDataType != 2 || dataOffset < 48 || dataLen < 176 || dataOffset + (int)dataLen > outBuf.Length)
+                                continue;
+
+                            ushort tempKelvin = BitConverter.ToUInt16(outBuf, dataOffset + 1);
+                            byte availSpare = outBuf[dataOffset + 3];
+                            byte pctUsed = outBuf[dataOffset + 5];
+                            ulong powerCyclesLo = BitConverter.ToUInt64(outBuf, dataOffset + 112);
+                            ulong powerOnHoursLo = BitConverter.ToUInt64(outBuf, dataOffset + 128);
+                            ulong powerOnHoursHi = BitConverter.ToUInt64(outBuf, dataOffset + 136);
+                            ulong mediaErrorsLo = BitConverter.ToUInt64(outBuf, dataOffset + 160);
+                            ulong mediaErrorsHi = BitConverter.ToUInt64(outBuf, dataOffset + 168);
+
+                            // Guard against all-zero unpopulated buffers returned by some bridge/RAID drivers
+                            bool hasRealSignal = (tempKelvin >= 250 && tempKelvin <= 420)
+                                || (availSpare >= 1 && availSpare <= 100)
+                                || powerCyclesLo > 0
+                                || (powerOnHoursHi == 0 && powerOnHoursLo > 0);
+                            if (!hasRealSignal)
                             {
-                                ushort tempKelvin = BitConverter.ToUInt16(buffer, dataOffset + 1);
-                                byte pctUsed = buffer[dataOffset + 5];
-                                ulong powerOnHours = BitConverter.ToUInt64(buffer, dataOffset + 128);
-                                ulong mediaErrors = BitConverter.ToUInt64(buffer, dataOffset + 160);
-
-                                double? tempC = (tempKelvin > 273 && tempKelvin < 400) ? (tempKelvin - 273.0) : (double?)null;
-                                int wear = Math.Min(100, (int)pctUsed);
-                                int remain = Math.Max(0, 100 - wear);
-
-                                return new RawSmartMetrics
-                                {
-                                    WearPct = wear,
-                                    RemainingHealthPct = remain,
-                                    TempC = tempC,
-                                    PowerOnHours = powerOnHours > 0 ? powerOnHours : (ulong?)null,
-                                    MediaErrors = (long)Math.Min(mediaErrors, (ulong)long.MaxValue),
-                                    Source = "NVMe SMART"
-                                };
+                                diag?.AppendLine($"  NVMe IOCTL Disk {diskNumber} (prop={propId}, sub={subVal:X}): returned empty/zero payload");
+                                continue;
                             }
+
+                            double? tempC = null;
+                            if (tempKelvin >= 283 && tempKelvin <= 378) // 10°C .. 105°C
+                                tempC = Math.Round(tempKelvin - 273.15);
+
+                            int wear = Math.Min(100, (int)pctUsed);
+                            int remain = Math.Max(0, 100 - wear);
+
+                            ulong? poh = (powerOnHoursHi == 0 && powerOnHoursLo > 0 && powerOnHoursLo < 250_000)
+                                ? powerOnHoursLo
+                                : (ulong?)null;
+
+                            long? errs = (mediaErrorsHi == 0 && mediaErrorsLo < 1_000_000_000)
+                                ? (long)mediaErrorsLo
+                                : (long?)null;
+
+                            diag?.AppendLine($"  NVMe IOCTL Disk {diskNumber} OK (prop={propId}, sub={subVal:X}): TempK={tempKelvin} ({tempC}°C), Spare={availSpare}%, Wear={wear}%, POH={poh}, Errs={errs}");
+
+                            return new RawSmartMetrics
+                            {
+                                WearPct = wear,
+                                RemainingHealthPct = remain,
+                                TempC = tempC,
+                                PowerOnHours = poh,
+                                MediaErrors = errs,
+                                Source = "NVMe SMART"
+                            };
                         }
                     }
+                    diag?.AppendLine($"  NVMe IOCTL Disk {diskNumber}: no supported protocol query succeeded");
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                diag?.AppendLine($"  NVMe IOCTL Disk {diskNumber}: exception {ex.Message}");
+            }
             return null;
         }
 
         // Tier 2: Direct SATA/AHCI ATAPI SMART Attribute Table via root\WMI MSStorageDriver_ATAPISmartData
-        private static Dictionary<int, RawSmartMetrics> ReadSataAtapiSmartMap()
+        private static Dictionary<int, (RawSmartMetrics Metrics, bool HasWearAttr, int? WearAttrRemain, int? WearAttrUsed)> ReadSataAtapiSmartMap(StringBuilder diag = null)
         {
-            var result = new Dictionary<int, RawSmartMetrics>();
+            var result = new Dictionary<int, (RawSmartMetrics, bool, int?, int?)>();
             try
             {
-                // Map Disk Index -> normalized PNPDeviceID via Win32_DiskDrive
                 var pnpByIndex = new Dictionary<int, string>();
                 using (var s = new ManagementObjectSearcher(@"root\cimv2", "SELECT Index, PNPDeviceID FROM Win32_DiskDrive"))
                 {
@@ -166,73 +213,77 @@ namespace MouAlaCare.Services
                         }
 
                         var m = new RawSmartMetrics { Source = "SATA SMART" };
+                        bool hasWear = false;
+                        int? wearRem = null;
+                        int? wearUsed = null;
 
-                        // SSD Remaining Life % attributes (priority order matching CrystalDiskInfo)
-                        // 231 (0xE7): SSD Life Left | 233 (0xE9): Media Wearout | 245 (0xF5): Remaining Life
-                        // 177 (0xB1): Samsung Wear Leveling | 173 (0xAD): WD/SanDisk Wear Leveling | 202 (0xCA): Crucial % Lifetime Used
-                        if (attrs.TryGetValue(231, out var a231) && a231.Current <= 100)
+                        // SSD Remaining Life % attributes (only applied to SSDs in GetDiskSmartInfo, never HDDs)
+                        if (attrs.TryGetValue(231, out var a231) && a231.Current <= 100 && (a231.Current > 0 || a231.RawVal > 0))
                         {
-                            m.RemainingHealthPct = a231.Current;
-                            m.WearPct = 100 - a231.Current;
+                            hasWear = true; wearRem = a231.Current; wearUsed = 100 - a231.Current;
                         }
-                        else if (attrs.TryGetValue(233, out var a233) && a233.Current <= 100)
+                        else if (attrs.TryGetValue(233, out var a233) && a233.Current <= 100 && a233.Current > 0)
                         {
-                            m.RemainingHealthPct = a233.Current;
-                            m.WearPct = 100 - a233.Current;
+                            hasWear = true; wearRem = a233.Current; wearUsed = 100 - a233.Current;
                         }
-                        else if (attrs.TryGetValue(245, out var a245) && a245.Current <= 100)
+                        else if (attrs.TryGetValue(245, out var a245) && a245.Current <= 100 && a245.Current > 0)
                         {
-                            m.RemainingHealthPct = a245.Current;
-                            m.WearPct = 100 - a245.Current;
+                            hasWear = true; wearRem = a245.Current; wearUsed = 100 - a245.Current;
                         }
                         else if (attrs.TryGetValue(202, out var a202))
                         {
-                            int rem = a202.Current <= 100 ? a202.Current : Math.Max(0, 100 - (int)Math.Min(100, a202.RawVal & 0xFF));
-                            m.RemainingHealthPct = rem;
-                            m.WearPct = 100 - rem;
+                            int rem = a202.Current <= 100 && a202.Current > 0
+                                ? a202.Current
+                                : Math.Max(0, 100 - (int)Math.Min(100, a202.RawVal & 0xFF));
+                            hasWear = true; wearRem = rem; wearUsed = 100 - rem;
                         }
-                        else if (attrs.TryGetValue(177, out var a177) && a177.Current <= 100)
+                        else if (attrs.TryGetValue(177, out var a177) && a177.Current <= 100 && a177.Current > 0)
                         {
-                            m.RemainingHealthPct = a177.Current;
-                            m.WearPct = 100 - a177.Current;
+                            hasWear = true; wearRem = a177.Current; wearUsed = 100 - a177.Current;
                         }
-                        else if (attrs.TryGetValue(173, out var a173) && a173.Current <= 100)
+                        else if (attrs.TryGetValue(173, out var a173) && a173.Current <= 100 && a173.Current > 0)
                         {
-                            m.RemainingHealthPct = a173.Current;
-                            m.WearPct = 100 - a173.Current;
+                            hasWear = true; wearRem = a173.Current; wearUsed = 100 - a173.Current;
                         }
 
-                        // Temperature: 194 (0xC2) or 190 (0xBE)
+                        // Temperature: 194 (0xC2) or 190 (0xBE) — strictly 10..105 °C
                         if (attrs.TryGetValue(194, out var a194))
                         {
                             int t = (int)(a194.RawVal & 0xFF);
-                            if (t > 5 && t < 110) m.TempC = t;
+                            if (t >= 10 && t <= 105) m.TempC = t;
                         }
                         else if (attrs.TryGetValue(190, out var a190))
                         {
                             int t = (int)(a190.RawVal & 0xFF);
-                            if (t > 5 && t < 110) m.TempC = t;
+                            if (t >= 10 && t <= 105) m.TempC = t;
                         }
 
-                        // Power-On Hours: 9 (0x09)
+                        // Power-On Hours: 9 (0x09) — guard against vendor-packed high bytes / bogus huge values
                         if (attrs.TryGetValue(9, out var a9))
                         {
-                            ulong hrs = a9.RawVal & 0xFFFFFFFF;
-                            if (hrs > 0) m.PowerOnHours = hrs;
+                            ulong hrs32 = a9.RawVal & 0xFFFFFFFF;
+                            ulong hrs16 = a9.RawVal & 0xFFFF;
+                            if (hrs32 > 0 && hrs32 < 250_000) m.PowerOnHours = hrs32;
+                            else if (hrs16 > 0 && hrs16 < 100_000) m.PowerOnHours = hrs16;
                         }
 
-                        // Bad sectors / uncorrectable errors: 5, 197, 198
+                        // Bad sectors / uncorrectable errors: only set if at least one error attribute exists
+                        bool hasErrAttr = false;
                         long errs = 0;
-                        if (attrs.TryGetValue(5, out var a5)) errs += (long)(a5.RawVal & 0xFFFF);
-                        if (attrs.TryGetValue(197, out var a197)) errs += (long)(a197.RawVal & 0xFFFF);
-                        if (attrs.TryGetValue(198, out var a198)) errs += (long)(a198.RawVal & 0xFFFF);
-                        m.MediaErrors = errs;
+                        if (attrs.TryGetValue(5, out var a5))   { hasErrAttr = true; errs += (long)(a5.RawVal & 0xFFFF); }
+                        if (attrs.TryGetValue(197, out var a197)) { hasErrAttr = true; errs += (long)(a197.RawVal & 0xFFFF); }
+                        if (attrs.TryGetValue(198, out var a198)) { hasErrAttr = true; errs += (long)(a198.RawVal & 0xFFFF); }
+                        if (hasErrAttr) m.MediaErrors = errs;
 
-                        result[matchedIndex] = m;
+                        diag?.AppendLine($"  SATA WMI Disk {matchedIndex}: Attrs={attrs.Count}, Temp={m.TempC}°C, POH={m.PowerOnHours}, WearRem={wearRem}%, Errs={m.MediaErrors}");
+                        result[matchedIndex] = (m, hasWear, wearRem, wearUsed);
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                diag?.AppendLine($"  SATA WMI error: {ex.Message}");
+            }
             return result;
         }
 
@@ -272,10 +323,26 @@ namespace MouAlaCare.Services
             return map;
         }
 
-        public static List<DiskSmartRow> GetDiskSmartInfo(bool arabic)
+        public static List<DiskSmartRow> GetDiskSmartInfo(bool arabic) => GetDiskSmartInfoCore(arabic, null);
+
+        public static string GetSmartDiagnosticsReport(bool arabic)
+        {
+            var diag = new StringBuilder();
+            diag.AppendLine(arabic ? "=== تقرير اختبار حساسات SMART الخام ===" : "=== Raw SMART Sensor Diagnostics Report ===");
+            diag.AppendLine($"Time: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+            diag.AppendLine();
+            var rows = GetDiskSmartInfoCore(arabic, diag);
+            diag.AppendLine();
+            diag.AppendLine(arabic ? $"إجمالي الأقراص المكتشفة: {rows.Count}" : $"Total physical disks detected: {rows.Count}");
+            foreach (var r in rows)
+                diag.AppendLine($" • {r.DiskIndex} ({r.DriveLetters}) | {r.Model} | {r.MediaType} ({r.BusType}) | Source={r.Source} | Life={r.HealthRemainText} | Temp={r.TempText} | POH={r.PowerOnHoursText} | Errs={r.ErrorsText}");
+            return diag.ToString();
+        }
+
+        private static List<DiskSmartRow> GetDiskSmartInfoCore(bool arabic, StringBuilder diag)
         {
             var rows = new List<DiskSmartRow>();
-            var sataMap = ReadSataAtapiSmartMap();
+            var sataMap = ReadSataAtapiSmartMap(diag);
             var lettersMap = GetDiskDriveLettersMap();
 
             try
@@ -291,7 +358,7 @@ namespace MouAlaCare.Services
                         int mediaCode = disk["MediaType"] != null ? Convert.ToInt32(disk["MediaType"]) : 0;
                         int busCode = disk["BusType"] != null ? Convert.ToInt32(disk["BusType"]) : 0;
                         ulong sizeBytes = disk["Size"] != null ? Convert.ToUInt64(disk["Size"]) : 0;
-                        int healthCode = disk["HealthStatus"] != null ? Convert.ToInt32(disk["HealthStatus"]) : 0;
+                        int healthCode = disk["HealthStatus"] != null ? Convert.ToInt32(disk["HealthStatus"]) : 5;
 
                         string bus = busCode switch
                         {
@@ -311,6 +378,8 @@ namespace MouAlaCare.Services
                             5 => "SCM",
                             _ => bus == "NVMe" ? "NVMe SSD" : (arabic ? "غير محدد" : "Unspecified")
                         };
+                        bool isHdd = mediaCode == 3;
+                        bool isSsd = mediaCode == 4 || busCode == 17 || media.Contains("SSD");
 
                         string health = healthCode switch
                         {
@@ -320,56 +389,72 @@ namespace MouAlaCare.Services
                             _ => arabic ? "غير معروف" : "Unknown"
                         };
 
-                        // 1. Try direct NVMe SMART Log Page 0x02 first (matches CrystalDiskInfo 1:1)
+                        diag?.AppendLine($"Disk {devId}: Model='{model}', Media={media} (code={mediaCode}), Bus={bus} (code={busCode}), HealthCode={healthCode}");
+
+                        // 1. Try direct NVMe SMART Log Page 0x02 first
                         RawSmartMetrics rawSmart = (busCode == 17 || media.Contains("NVMe"))
-                            ? ReadNvmeDirectSmart(diskNum)
+                            ? ReadNvmeDirectSmart(diskNum, diag)
                             : null;
 
-                        // 2. Fallback to SATA ATAPI SMART table if available
-                        if (rawSmart == null && sataMap.TryGetValue(diskNum, out var sataSmart))
-                        {
-                            rawSmart = sataSmart;
-                        }
-
-                        // 3. Also read MSFT_StorageReliabilityCounter to fill any missing fields
                         double? tempC = rawSmart?.TempC;
                         int? wearPct = rawSmart?.WearPct;
                         int? remainPct = rawSmart?.RemainingHealthPct;
                         ulong? powerOnHours = rawSmart?.PowerOnHours;
                         long? errTotal = rawSmart?.MediaErrors;
+                        string source = rawSmart?.Source;
 
+                        // 2. Fallback to SATA ATAPI SMART table if available
+                        if (rawSmart == null && sataMap.TryGetValue(diskNum, out var sataEntry))
+                        {
+                            tempC = sataEntry.Metrics.TempC;
+                            powerOnHours = sataEntry.Metrics.PowerOnHours;
+                            errTotal = sataEntry.Metrics.MediaErrors;
+                            source = sataEntry.Metrics.Source;
+                            // Apply SSD wear attributes ONLY to SSDs, never mechanical HDDs
+                            if (!isHdd && sataEntry.HasWearAttr)
+                            {
+                                remainPct = sataEntry.WearAttrRemain;
+                                wearPct = sataEntry.WearAttrUsed;
+                            }
+                        }
+
+                        // 3. Fallback to MSFT_StorageReliabilityCounter with strict range validation
                         try
                         {
                             foreach (ManagementObject rel in disk.GetRelated("MSFT_StorageReliabilityCounter"))
                             {
+                                bool usedRel = false;
                                 if (!tempC.HasValue && rel["Temperature"] != null)
                                 {
                                     double t = Convert.ToDouble(rel["Temperature"]);
-                                    if (t > 0 && t < 120) tempC = t;
+                                    if (t >= 10 && t <= 105) { tempC = Math.Round(t); usedRel = true; }
                                 }
-                                if (!wearPct.HasValue && rel["Wear"] != null)
+                                if (isSsd && !wearPct.HasValue && rel["Wear"] != null)
                                 {
                                     int w = Convert.ToInt32(rel["Wear"]);
-                                    // Only trust WMI Wear if > 0 (many drivers report 0 when unsupported)
                                     if (w > 0 && w <= 100)
                                     {
                                         wearPct = w;
                                         remainPct = Math.Max(0, 100 - w);
+                                        usedRel = true;
                                     }
                                 }
                                 if (!powerOnHours.HasValue && rel["PowerOnHours"] != null)
                                 {
                                     ulong h = Convert.ToUInt64(rel["PowerOnHours"]);
-                                    if (h > 0) powerOnHours = h;
+                                    if (h > 0 && h < 250_000) { powerOnHours = h; usedRel = true; }
                                 }
                                 if (!errTotal.HasValue)
                                 {
+                                    bool anyErrField = false;
                                     long e = 0;
-                                    if (rel["ReadErrorsTotal"] != null) e += Convert.ToInt64(rel["ReadErrorsTotal"]);
-                                    if (rel["WriteErrorsTotal"] != null) e += Convert.ToInt64(rel["WriteErrorsTotal"]);
-                                    if (rel["ReadErrorsUncorrected"] != null) e += Convert.ToInt64(rel["ReadErrorsUncorrected"]);
-                                    errTotal = e;
+                                    if (rel["ReadErrorsTotal"] != null)        { anyErrField = true; e += Convert.ToInt64(rel["ReadErrorsTotal"]); }
+                                    if (rel["WriteErrorsTotal"] != null)       { anyErrField = true; e += Convert.ToInt64(rel["WriteErrorsTotal"]); }
+                                    if (rel["ReadErrorsUncorrected"] != null)  { anyErrField = true; e += Convert.ToInt64(rel["ReadErrorsUncorrected"]); }
+                                    if (anyErrField && e >= 0 && e < 1_000_000_000) { errTotal = e; usedRel = true; }
                                 }
+                                if (usedRel && string.IsNullOrEmpty(source)) source = "Storage WMI";
+                                diag?.AppendLine($"  StorageReliability Disk {devId}: Temp={rel["Temperature"]}, Wear={rel["Wear"]}, POH={rel["PowerOnHours"]}, ReadErr={rel["ReadErrorsTotal"]}");
                                 break;
                             }
                         }
@@ -381,10 +466,13 @@ namespace MouAlaCare.Services
                             int w = wearPct ?? Math.Max(0, 100 - remainPct.Value);
                             remainText = arabic ? $"{remainPct.Value}% (استهلاك {w}%)" : $"{remainPct.Value}% (Wear {w}%)";
                         }
+                        else if (isHdd && healthCode == 0)
+                        {
+                            remainText = arabic ? "سليم (قرص ميكانيكي)" : "Healthy (HDD)";
+                        }
                         else if (healthCode == 0)
                         {
-                            // Never fake "100%" if the drive/controller didn't report a real SMART wear percentage
-                            remainText = arabic ? "سليم (النسبة غير متاحة)" : "Good (N/A)";
+                            remainText = arabic ? "سليم (غير مدعوم)" : "Good (N/A)";
                         }
                         else
                         {
@@ -405,15 +493,19 @@ namespace MouAlaCare.Services
                             TempText = tempC.HasValue ? $"{tempC.Value:N0} °C" : "-",
                             PowerOnHoursText = powerOnHours.HasValue ? (arabic ? $"{powerOnHours.Value:N0} ساعة" : $"{powerOnHours.Value:N0} hrs") : "-",
                             ErrorsText = errTotal.HasValue ? errTotal.Value.ToString("N0") : "-",
+                            Source = string.IsNullOrEmpty(source) ? (arabic ? "أساسي" : "Basic") : source,
                             TemperatureC = tempC,
                             WearPercent = wearPct
                         });
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                diag?.AppendLine($"MSFT_PhysicalDisk error: {ex.Message}");
+            }
 
-            return rows.OrderBy(r => r.DiskIndex).ToList();
+            return rows.OrderBy(r => r.DiskNumber).ToList();
         }
 
         public static void AppendSmartHealthFindings(ref int score, List<HealthFinding> findings, bool arabic)
@@ -563,14 +655,21 @@ namespace MouAlaCare.Services
         {
             return await Task.Run(() =>
             {
+                string exe = SystemEngine.ResolveExe(fileName);
+                if (exe == null)
+                {
+                    onOutputLine?.Invoke("Executable not found or not allowed: " + fileName);
+                    return -1;
+                }
                 var psi = new ProcessStartInfo
                 {
-                    FileName = fileName,
+                    FileName = exe,
                     Arguments = arguments,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
-                    CreateNoWindow = true
+                    CreateNoWindow = true,
+                    WorkingDirectory = SystemEngine.SystemDir
                 };
                 if (useUnicodeOutput)
                 {

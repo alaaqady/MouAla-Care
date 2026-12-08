@@ -134,18 +134,38 @@ namespace MouAlaCare
             // 3. Additional Non-Duplicate Diagnostics
             sp.Children.Add(MakeSectionHeader(L("🩺 Boot, Crash & System Diagnostics", "🩺 فحص الإقلاع والأعطال والوقت")));
             var extraWp = new WrapPanel();
-            extraWp.Children.Add(MakeBtn(L("💥 BSOD & Crash Log", "💥 سجل الشاشة الزرقاء"), L("Scans Event Log & Minidump for crashes (async)", "يفحص سجلات الأعطال وملفات Minidump"), "safe", async () =>
+            extraWp.Children.Add(MakeBtnAsync(L("💥 BSOD & Crash Log", "💥 سجل الشاشة الزرقاء"), L("Scans Event Log & Minidump for crashes (async)", "يفحص سجلات الأعطال وملفات Minidump"), "safe", async () =>
             {
                 Log(L("Scanning BSOD & crash logs...", "جارٍ فحص سجلات الشاشة الزرقاء والأعطال..."));
-                var crashes = await Task.Run(() => SystemEngine.ScanBsodAndCrashes());
-                if (crashes.Count == 0) { MessageBox.Show(L("No BSOD or Kernel-Power 41 crashes found.", "لم يتم العثور على أعطال شاشة زرقاء أو انقطاع طاقة مفاجئ."), "MouAla Care"); return; }
-                var win = new Window { Title = L("BSOD & Crash Analyzer", "محلل الشاشة الزرقاء والأعطال"), Width = 920, Height = 440, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this, FlowDirection = this.FlowDirection, Background = (Brush)FindResource("CardBrush") };
-                var dg = new DataGrid { Style = (Style)FindResource("McDataGrid"), ItemsSource = crashes };
-                dg.Columns.Add(new DataGridTextColumn { Header = L("Time", "الوقت"), Binding = new System.Windows.Data.Binding("Time"), Width = 150 });
-                dg.Columns.Add(new DataGridTextColumn { Header = L("Type", "النوع"), Binding = new System.Windows.Data.Binding("Type"), Width = 250 });
-                dg.Columns.Add(new DataGridTextColumn { Header = L("Source", "المصدر"), Binding = new System.Windows.Data.Binding("Source"), Width = 160 });
+                var crashes = await Task.Run(() => SystemEngine.ScanBsodAndCrashes(_settings.IsArabic));
+                if (crashes.Count == 0) { MessageBox.Show(L("No matching diagnostic events or minidumps were found.", "لم يتم العثور على أحداث تشخيص مطابقة أو ملفات تفريغ."), "MouAla Care"); return; }
+                var host = new DockPanel { Margin = new Thickness(10) };
+                var actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+                var export = MakeBtn(L("Export CSV", "تصدير CSV"), L("Save diagnostic findings to a CSV report", "حفظ نتائج التشخيص في تقرير CSV"), "safe", () =>
+                {
+                    try
+                    {
+                        string path = SystemEngine.ExportDiagnosticsCsv(crashes, _settings.IsArabic);
+                        MessageBox.Show(L("Report saved to:\n", "تم حفظ التقرير في:\n") + path, "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    catch (Exception ex) { MessageBox.Show(L("Could not export report: ", "تعذر تصدير التقرير: ") + ex.Message, "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Warning); }
+                }, false, 125);
+                actions.Children.Add(export);
+                actions.Children.Add(MakeBtn(L("Reliability Monitor", "مراقب الموثوقية"), L("Open Windows Reliability Monitor", "فتح مراقب موثوقية ويندوز"), "safe", () => SystemEngine.RunTool("perfmon.exe", "/rel"), false, 175));
+                actions.Children.Add(MakeBtn(L("Event Viewer", "عارض الأحداث"), L("Open Windows Event Viewer", "فتح عارض أحداث ويندوز"), "safe", () => SystemEngine.RunTool("eventvwr.msc"), false, 145));
+                DockPanel.SetDock(actions, Dock.Top);
+                host.Children.Add(actions);
+                var dg = new DataGrid { Style = (Style)FindResource("McDataGrid"), ItemsSource = crashes, AutoGenerateColumns = false, IsReadOnly = true };
+                dg.Columns.Add(new DataGridTextColumn { Header = L("Time", "الوقت"), Binding = new System.Windows.Data.Binding("Time"), Width = 145 });
+                dg.Columns.Add(new DataGridTextColumn { Header = L("Severity", "الخطورة"), Binding = new System.Windows.Data.Binding("Severity"), Width = 85 });
+                dg.Columns.Add(new DataGridTextColumn { Header = L("Event", "الحدث"), Binding = new System.Windows.Data.Binding("Type"), Width = 185 });
+                dg.Columns.Add(new DataGridTextColumn { Header = L("ID", "الرقم"), Binding = new System.Windows.Data.Binding("EventId"), Width = 55 });
+                dg.Columns.Add(new DataGridTextColumn { Header = L("Log", "السجل"), Binding = new System.Windows.Data.Binding("LogName"), Width = 95 });
+                dg.Columns.Add(new DataGridTextColumn { Header = L("Source", "المصدر"), Binding = new System.Windows.Data.Binding("Source"), Width = 125 });
+                dg.Columns.Add(new DataGridTextColumn { Header = L("Assessment", "التقييم"), Binding = new System.Windows.Data.Binding("Assessment"), Width = 245 });
                 dg.Columns.Add(new DataGridTextColumn { Header = L("Details", "التفاصيل"), Binding = new System.Windows.Data.Binding("Detail"), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
-                win.Content = dg;
+                host.Children.Add(dg);
+                var win = new Window { Title = L("Smart Diagnostics & Crash Analyzer", "التشخيص الذكي ومحلل الأعطال"), Width = 1180, Height = 560, MinWidth = 900, MinHeight = 420, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this, FlowDirection = this.FlowDirection, Background = (Brush)FindResource("CardBrush"), Content = host };
                 win.ShowDialog();
             }, false, 200));
             extraWp.Children.Add(MakeBtn(L("Boot Config (bcdedit)", "فحص الإقلاع bcdedit"), L("Inspects Boot Manager entries (read-only)", "يعرض إعدادات مدير الإقلاع"), "safe", () => SystemEngine.RunCmd("bcdedit /enum", "BCD Config"), false, 195));
@@ -233,7 +253,7 @@ namespace MouAlaCare
             }
 
             var btnBar = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
-            btnBar.Children.Add(MakeBtn(L("➕ Create New Point", "➕ إنشاء نقطة جديدة"), L("Create a restore point now", "إنشاء نقطة استعادة جديدة الآن"), "confirm", async () => { await CreateRestorePointInteractiveAsync(); await ReloadAsync(); }, true, 185));
+            btnBar.Children.Add(MakeBtnAsync(L("➕ Create New Point", "➕ إنشاء نقطة جديدة"), L("Create a restore point now", "إنشاء نقطة استعادة جديدة الآن"), "confirm", async () => { await CreateRestorePointInteractiveAsync(); await ReloadAsync(); }, true, 185));
             btnBar.Children.Add(MakeBtn(L("↩ Launch Restore Wizard", "↩ فتح معالج الاستعادة"), L("Opens rstrui.exe", "يفتح معالج الاستعادة الرسمي rstrui.exe"), "confirm", () => SystemEngine.RunTool("rstrui.exe"), false, 205));
             btnBar.Children.Add(MakeBtn(L("↻ Refresh", "↻ تحديث"), L("Reload restore points list", "إعادة فحص القائمة"), "safe", () => _ = ReloadAsync(), false, 125));
 
@@ -365,7 +385,7 @@ namespace MouAlaCare
             sp.Children.Add(grid);
 
             var wp = new WrapPanel();
-            wp.Children.Add(MakeBtn(L("⌕ Scan Sizes", "⌕ فحص الأحجام"), L("Calculates disk usage for each category", "يحسب المساحة التي تشغلها كل فئة"), "safe", async () =>
+            wp.Children.Add(MakeBtnAsync(L("⌕ Scan Sizes", "⌕ فحص الأحجام"), L("Calculates disk usage for each category", "يحسب المساحة التي تشغلها كل فئة"), "safe", async () =>
             {
                 double sum = 0;
                 await Task.Run(() =>
@@ -381,7 +401,7 @@ namespace MouAlaCare
                 Log(L("Selected cleanup size: ", "إجمالي حجم الفئات المحددة: ") + SystemEngine.FormatBytes(sum));
             }, true, 175));
 
-            wp.Children.Add(MakeBtn(L("⌫ Clean Selected", "⌫ تنظيف المحدد"), L("Deletes files in checked categories", "ينظف الفئات المحددة بعد تأكيدك"), "confirm", async () =>
+            wp.Children.Add(MakeBtnAsync(L("⌫ Clean Selected", "⌫ تنظيف المحدد"), L("Deletes files in checked categories", "ينظف الفئات المحددة بعد تأكيدك"), "confirm", async () =>
             {
                 var sel = cats.Where(x => x.IsChecked).ToList();
                 if (sel.Count == 0) { MessageBox.Show(L("Select at least one category.", "اختر فئة واحدة على الأقل."), "MouAla Care"); return; }
@@ -425,6 +445,7 @@ namespace MouAlaCare
             _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Temp", "الحرارة"), Binding = new System.Windows.Data.Binding("TempText"), Width = 76 });
             _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Power-On", "ساعات العمل"), Binding = new System.Windows.Data.Binding("PowerOnHoursText"), Width = 105 });
             _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Errors", "الأخطاء"), Binding = new System.Windows.Data.Binding("ErrorsText"), Width = 75 });
+            _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Source", "المصدر"), Binding = new System.Windows.Data.Binding("Source"), Width = 105 });
 
             async Task ReloadSmartAsync()
             {
@@ -438,6 +459,39 @@ namespace MouAlaCare
 
             var topBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
             topBar.Children.Add(MakeBtn(L("↻ Refresh SMART Health", "↻ تحديث فحص SMART"), L("Reads real SSD/NVMe temperature, remaining life, power-on hours & errors", "يقرأ صحة وعمر وحرارة وأخطاء الأقراص مباشرة"), "safe", () => _ = ReloadSmartAsync(), true, 215));
+            topBar.Children.Add(MakeBtnAsync(L("🧪 Raw SMART Test", "🧪 اختبار SMART الخام"), L("Shows raw NVMe IOCTL / SATA WMI / Storage Reliability sensor output to verify accuracy", "يعرض قراءات الحساسات الخام (NVMe IOCTL و SATA WMI) للتحقق من دقة الأرقام"), "safe", async () =>
+            {
+                bool ar = _settings.IsArabic;
+                string report = await RunWithLoadingAsync(
+                    L("Probing raw SMART sensors...", "جاري اختبار حساسات SMART الخام..."),
+                    () => Task.Run(() => MaintenanceEngine.GetSmartDiagnosticsReport(ar)));
+                var win = new Window
+                {
+                    Title = L("🧪 Raw SMART Sensor Diagnostics", "🧪 تقرير اختبار حساسات SMART الخام"),
+                    Width = 860,
+                    Height = 460,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Owner = this,
+                    FlowDirection = this.FlowDirection,
+                    Background = (Brush)FindResource("CardBrush"),
+                    Foreground = (Brush)FindResource("ForeBrush")
+                };
+                win.Content = new TextBox
+                {
+                    Text = report,
+                    IsReadOnly = true,
+                    TextWrapping = TextWrapping.Wrap,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Background = (Brush)FindResource("BgBrush"),
+                    Foreground = (Brush)FindResource("ForeBrush"),
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 12,
+                    FlowDirection = FlowDirection.LeftToRight,
+                    Padding = new Thickness(12),
+                    Margin = new Thickness(12)
+                };
+                win.ShowDialog();
+            }, false, 205));
             smartStack.Children.Add(topBar);
             smartStack.Children.Add(_smartDisksGrid);
             smartCard.Child = smartStack;
@@ -456,10 +510,14 @@ namespace MouAlaCare
                         MessageBox.Show(L($"'{sel.Model}' has no mounted drive letter (e.g. C:, D:) to optimize.", $"القرص '{sel.Model}' لا يحتوي على حرف قسم ظاهر (مثل C: أو D:) لتحسينه."), "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Warning);
                         return;
                     }
-                    if (Confirm(L($"Optimize {sel.Model} ({sel.DriveLetters}) now?\n(Windows automatically runs TRIM on SSD/NVMe and Defrag on HDD)", $"تحسين القرص {sel.Model} ({sel.DriveLetters}) الآن؟\n(ويندوز يطبّق TRIM تلقائياً للـ SSD وDefrag للـ HDD)")))
+                    bool isHdd = string.Equals(sel.MediaType, "HDD", StringComparison.OrdinalIgnoreCase);
+                    string modeFlag = isHdd ? "/D" : "/O";
+                    string modeLabelEn = isHdd ? "Defragmentation (/D)" : "SSD/NVMe TRIM Optimize (/O)";
+                    string modeLabelAr = isHdd ? "إلغاء التجزئة للقرص الميكانيكي (/D)" : "تحسين TRIM لقرص SSD/NVMe (/O)";
+                    if (Confirm(L($"Run {modeLabelEn} on {sel.Model} ({sel.DriveLetters}) now?", $"تشغيل {modeLabelAr} على القرص {sel.Model} ({sel.DriveLetters}) الآن؟")))
                     {
-                        SystemEngine.RunCmd($"defrag {sel.DriveLetters} /O /U /V", $"Optimize {sel.DriveLetters}");
-                        Log($"Optimize started for {sel.Model} ({sel.DriveLetters})");
+                        SystemEngine.RunConsoleTool("defrag.exe", new[] { sel.DriveLetters, modeFlag, "/U", "/V" }, $"Optimize {sel.DriveLetters}");
+                        Log($"Optimize ({modeFlag}) started for {sel.Model} ({sel.DriveLetters})");
                     }
                 }
                 else
