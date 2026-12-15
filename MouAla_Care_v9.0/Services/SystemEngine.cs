@@ -7,6 +7,8 @@ using System.Management;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -22,7 +24,7 @@ namespace MouAlaCare.Services
             get
             {
                 var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-                return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "9.3.1";
+                return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "9.8.1";
             }
         }
 
@@ -33,11 +35,199 @@ namespace MouAlaCare.Services
             return d;
         }
 
+        public static bool IsReparsePoint(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            try
+            {
+                return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+            }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+            catch { return true; }
+        }
+
+        // SECURITY (v9.6.0): Fail-closed protected storage under ProgramData.
+        // Creates new protected directories atomically with restricted ACLs (SYSTEM + Administrators only),
+        // verifies owner, DACL protection, and explicit rules, and rejects any reparse point along the path.
+        private static void EnsureNoReparsePointInPath(string path)
+        {
+            string fullPath = Path.GetFullPath(path);
+            string root = Path.GetPathRoot(fullPath);
+            if (string.IsNullOrWhiteSpace(root))
+                throw new UnauthorizedAccessException("Could not determine protected storage path root.");
+
+            string current = root;
+            foreach (string part in fullPath.Substring(root.Length).Split(
+                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Combine(current, part);
+                if (IsReparsePoint(current))
+                    throw new UnauthorizedAccessException("Refusing to use a protected path containing a reparse point: " + current);
+            }
+        }
+
+        private static DirectorySecurity BuildProtectedDirectorySecurity()
+        {
+            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var sec = new DirectorySecurity();
+            sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            sec.SetOwner(adminsSid);
+            sec.AddAccessRule(new FileSystemAccessRule(
+                systemSid, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
+            sec.AddAccessRule(new FileSystemAccessRule(
+                adminsSid, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
+            return sec;
+        }
+
+        private static bool HasOnlyAdminOrSystemRules(DirectorySecurity security)
+        {
+            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>().ToList();
+            if (rules.Count == 0) return false;
+            bool hasAdminOrSystem = false;
+            foreach (var r in rules)
+            {
+                if (r.AccessControlType == AccessControlType.Deny) continue;
+                bool isPriv = r.IdentityReference.Equals(systemSid) || r.IdentityReference.Equals(adminsSid);
+                if (!isPriv) return false; // non-admin SID has Allow access -> unsafe
+                if (r.FileSystemRights.HasFlag(FileSystemRights.FullControl)) hasAdminOrSystem = true;
+            }
+            return hasAdminOrSystem;
+        }
+
+        private static void ApplyAndVerifyProtectedDirectoryAcl(string path)
+        {
+            EnsureNoReparsePointInPath(path);
+            var dirInfo = new DirectoryInfo(path);
+            var desired = BuildProtectedDirectorySecurity();
+
+            if (dirInfo.Exists)
+            {
+                // Refuse to "repair" an existing directory that grants access to non-admin users.
+                var existing = FileSystemAclExtensions.GetAccessControl(dirInfo);
+                if (!HasOnlyAdminOrSystemRules(existing))
+                    throw new UnauthorizedAccessException("Existing protected directory grants access to non-admin accounts: " + path);
+                // Ensure explicit protected DACL & admin owner (handles inherited subdirs from older releases)
+                FileSystemAclExtensions.SetAccessControl(dirInfo, desired);
+            }
+            else
+            {
+                // Create with restrictive descriptor atomically, then enforce explicit protected DACL
+                dirInfo.Create(desired);
+                FileSystemAclExtensions.SetAccessControl(new DirectoryInfo(path), desired);
+            }
+
+            var verified = FileSystemAclExtensions.GetAccessControl(new DirectoryInfo(path));
+            if (!verified.AreAccessRulesProtected || !HasOnlyAdminOrSystemRules(verified))
+                throw new UnauthorizedAccessException("Protected directory ACL verification failed: " + path);
+
+            var owner = verified.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            if (owner == null || (!owner.Equals(adminsSid) && !owner.Equals(systemSid)))
+                throw new UnauthorizedAccessException("Protected directory has an unexpected owner: " + path);
+
+            EnsureNoReparsePointInPath(path);
+        }
+
+        public static string GetProtectedDirectory()
+        {
+            string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (string.IsNullOrWhiteSpace(programData))
+                throw new UnauthorizedAccessException("Windows ProgramData directory could not be resolved.");
+
+            string appRoot = Path.Combine(programData, "MouAlaCare");
+            string protectedDir = Path.Combine(appRoot, "Protected");
+            EnsureNoReparsePointInPath(programData);
+
+            // Create appRoot atomically with restricted ACL on fresh installs; if it already exists
+            // from an earlier release, verify it is not a reparse point and enforce strict ACL on Protected.
+            var appRootInfo = new DirectoryInfo(appRoot);
+            if (!appRootInfo.Exists)
+                appRootInfo.Create(BuildProtectedDirectorySecurity());
+            else
+                EnsureNoReparsePointInPath(appRoot);
+
+            ApplyAndVerifyProtectedDirectoryAcl(protectedDir);
+            return protectedDir;
+        }
+
         public static string GetScriptsDirectory()
         {
-            string d = Path.Combine(GetDataDirectory(), "Scripts");
-            Directory.CreateDirectory(d);
-            return d;
+            string scriptsDir = Path.Combine(GetProtectedDirectory(), "Scripts");
+            ApplyAndVerifyProtectedDirectoryAcl(scriptsDir);
+            return scriptsDir;
+        }
+
+        // SECURITY (v9.4.0): Inspect Winget import JSON before running elevated `winget import -i`
+        public static (bool Valid, List<string> PackageIds, List<string> Sources, bool HasNonOfficialSource, string Error) InspectWingetImportJson(string jsonContent)
+        {
+            var packages = new List<string>();
+            var sources = new List<string>();
+            bool nonOfficial = false;
+            if (string.IsNullOrWhiteSpace(jsonContent))
+                return (false, packages, sources, false, "JSON file is empty.");
+
+            try
+            {
+                using (var doc = JsonDocument.Parse(jsonContent))
+                {
+                    if (!doc.RootElement.TryGetProperty("Sources", out var srcsEl) || srcsEl.ValueKind != JsonValueKind.Array)
+                        return (false, packages, sources, false, "Missing 'Sources' array in Winget JSON.");
+
+                    foreach (var src in srcsEl.EnumerateArray())
+                    {
+                        string srcName = "unknown";
+                        string srcArg = "";
+                        if (src.TryGetProperty("SourceDetails", out var sd) && sd.ValueKind == JsonValueKind.Object)
+                        {
+                            if (sd.TryGetProperty("Name", out var nEl)) srcName = nEl.GetString() ?? "unknown";
+                            if (sd.TryGetProperty("Argument", out var aEl)) srcArg = aEl.GetString() ?? "";
+                        }
+                        sources.Add(string.IsNullOrWhiteSpace(srcArg) ? srcName : $"{srcName} ({srcArg})");
+
+                        bool isOfficial = string.Equals(srcName, "winget", StringComparison.OrdinalIgnoreCase)
+                                       || string.Equals(srcName, "msstore", StringComparison.OrdinalIgnoreCase);
+                        if (!isOfficial) nonOfficial = true;
+                        if (!string.IsNullOrWhiteSpace(srcArg) &&
+                            !srcArg.StartsWith("https://cdn.winget.microsoft.com/", StringComparison.OrdinalIgnoreCase) &&
+                            !srcArg.StartsWith("https://storeedgefd.dsx.mp.microsoft.com/", StringComparison.OrdinalIgnoreCase))
+                        {
+                            nonOfficial = true;
+                        }
+
+                        if (src.TryGetProperty("Packages", out var pkgsEl) && pkgsEl.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var pkg in pkgsEl.EnumerateArray())
+                            {
+                                if (pkg.TryGetProperty("PackageIdentifier", out var idEl))
+                                {
+                                    string id = (idEl.GetString() ?? "").Trim();
+                                    if (!IsSafeWingetId(id))
+                                        return (false, packages, sources, nonOfficial, $"Invalid package identifier in JSON: '{id}'");
+                                    packages.Add(id);
+                                }
+                            }
+                        }
+                    }
+                }
+                if (packages.Count == 0)
+                    return (false, packages, sources, nonOfficial, "No packages found in Winget JSON.");
+                return (true, packages, sources, nonOfficial, "");
+            }
+            catch (Exception ex)
+            {
+                return (false, packages, sources, nonOfficial, "Invalid JSON format: " + ex.Message);
+            }
         }
 
         public static string GetReportsDirectory()
@@ -321,7 +511,7 @@ namespace MouAlaCare.Services
             string clean = SanitizeWingetInput(query);
             if (string.IsNullOrWhiteSpace(clean)) return rows;
 
-            var res = RunHidden("winget.exe", $"search \"{clean}\" --accept-source-agreements", 25000, Encoding.UTF8);
+            var res = RunHiddenArgs("winget.exe", new[] { "search", clean, "--accept-source-agreements" }, 25000, Encoding.UTF8);
             string output = res.StdOut ?? "";
             if (string.IsNullOrWhiteSpace(output)) return rows;
 

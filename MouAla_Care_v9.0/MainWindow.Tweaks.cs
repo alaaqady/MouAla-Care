@@ -106,11 +106,13 @@ namespace MouAlaCare
             var actionWp = new WrapPanel();
             actionWp.Children.Add(MakeBtn(L("⚡ Apply Selected Tweaks", "⚡ تطبيق التحسينات المحددة"), L("Applies all checked tweaks offline", "يطبق جميع التحسينات المحددة فوراً"), "confirm", () => _ = ExecuteSelectedTweaksAsync(undo: false), true, 225));
             actionWp.Children.Add(MakeBtn(L("↩ Undo Selected (Default)", "↩ التراجع عن المحدد (الافتراضي)"), L("Reverts checked tweaks back to Windows default settings", "يعيد التحسينات المحددة إلى إعدادات ويندوز الافتراضية"), "confirm", () => _ = ExecuteSelectedTweaksAsync(undo: true), false, 230));
-            actionWp.Children.Add(MakeBtn(L("🔄 Restart Explorer", "🔄 إعادة تشغيل المستكشف"), L("Restarts explorer.exe so Context Menu & UI tweaks take effect immediately", "يعيد تشغيل explorer.exe لتفعيل تعديلات الواجهة فوراً"), "safe", () =>
+            actionWp.Children.Add(MakeBtn(L("🔄 Apply UI Changes", "🔄 تفعيل تعديلات الواجهة"), L("Explains the safe way to refresh Explorer after UI tweaks", "يوضح الطريقة الآمنة لتحديث المستكشف بعد تعديلات الواجهة"), "safe", () =>
             {
-                TweaksEngine.RestartExplorer();
-                Log(L("Windows Explorer restarted.", "تمت إعادة تشغيل مستكشف ويندوز."));
-                ShowToast(L("Explorer restarted.", "تمت إعادة تشغيل المستكشف."));
+                string msg = L(
+                    "MouAla Care will not kill Explorer from an elevated process. Sign out and back in (or restart Windows) to apply UI/context-menu tweaks safely.",
+                    "لن يقوم MouAla Care بقتل Explorer من عملية بصلاحيات المسؤول. سجّل الخروج ثم الدخول (أو أعد تشغيل ويندوز) لتفعيل تعديلات الواجهة والقوائم بأمان.");
+                Log(msg);
+                MessageBox.Show(msg, "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Information);
             }, false, 185));
             actionWp.Children.Add(MakeBtnAsync(L("↻ Refresh Status", "↻ تحديث الحالة"), L("Re-reads current Registry & Service states", "يعيد فحص الحالة الحالية من النظام"), "safe", async () =>
             {
@@ -268,10 +270,13 @@ namespace MouAlaCare
 
             ShowToast(summary, isError: failCount > 0 && okCount == 0);
 
-            if (needsExplorer && okCount > 0 && Confirm(L("Some UI/Explorer tweaks require restarting Windows Explorer to appear immediately. Restart Explorer now?",
-                                                          "بعض تعديلات الواجهة تتطلب إعادة تشغيل مستكشف ويندوز (Explorer) لتظهر فوراً. هل تريد إعادة تشغيله الآن؟")))
+            if (needsExplorer && okCount > 0)
             {
-                TweaksEngine.RestartExplorer();
+                string msg = L(
+                    "Some UI tweaks need a fresh Explorer session. Sign out and back in (or restart Windows) to apply them safely; MouAla Care no longer kills Explorer from an elevated process.",
+                    "بعض تعديلات الواجهة تحتاج جلسة Explorer جديدة. سجّل الخروج ثم الدخول (أو أعد تشغيل ويندوز) لتفعيلها بأمان؛ لم يعد MouAla Care يقتل Explorer من عملية بصلاحيات المسؤول.");
+                Log(msg);
+                ShowToast(msg, durationMs: 6000);
             }
         }
         #endregion

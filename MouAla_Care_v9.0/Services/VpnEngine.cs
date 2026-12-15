@@ -30,20 +30,57 @@ namespace MouAlaCare.Services
 
         private static readonly HttpClient Http = CreateHttpClient();
         private static readonly Regex TunnelNameRegex = new Regex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$", RegexOptions.Compiled);
-        private static readonly Regex UnsafeWgHookRegex = new Regex(@"^\s*(?:PreUp|PostUp|PreDown|PostDown)\s*=", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
-        private static readonly Regex UnsafeOvpnHookRegex = new Regex(@"^\s*(?:script-security|up|down|route-up|route-pre-down|ipchange|client-connect|client-disconnect|learn-address|tls-verify|auth-user-pass-verify|plugin)\b", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
+        private static readonly Regex Iso2CountryRegex = new Regex(@"^[A-Z]{2}$", RegexOptions.Compiled);
         private static readonly Regex EndpointRegex = new Regex(@"^\s*Endpoint\s*=\s*(.+)$", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
+
+        // SECURITY (v9.4.0): Strict Allowlist for WireGuard [Interface] and [Peer] keys (blocks PreUp/PostUp/PreDown/PostDown and unknown keys)
+        private static readonly HashSet<string> AllowedWgInterfaceKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "PrivateKey", "Address", "DNS", "MTU", "ListenPort", "Table", "FwMark"
+        };
+        private static readonly HashSet<string> AllowedWgPeerKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "PublicKey", "PresharedKey", "AllowedIPs", "Endpoint", "PersistentKeepalive"
+        };
+
+        // SECURITY (v9.4.0): Strict Allowlist for OpenVPN client directives (blocks config/management/setenv/script-security/up/down/plugin and unknown directives)
+        private static readonly HashSet<string> AllowedOpenVpnDirectives = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "client", "dev", "dev-type", "proto", "remote", "remote-random", "resolv-retry",
+            "nobind", "persist-key", "persist-tun", "cipher", "data-ciphers", "data-ciphers-fallback",
+            "auth", "verb", "mute", "remote-cert-tls", "key-direction", "auth-nocache",
+            "comp-lzo", "compress", "allow-compression", "tun-mtu", "mssfix", "fragment",
+            "sndbuf", "rcvbuf", "keepalive", "ping", "ping-restart", "ping-exit",
+            "reneg-sec", "hand-window", "tran-window", "connect-retry", "connect-retry-max",
+            "connect-timeout", "server-poll-timeout", "tls-client", "tls-version-min",
+            "tls-cipher", "tls-ciphersuites", "ncp-ciphers", "ncp-disable", "pull",
+            "redirect-gateway", "route", "route-delay", "route-metric", "dhcp-option",
+            "block-outside-dns", "float", "fast-io", "explicit-exit-notify", "verify-x509-name",
+            "ns-cert-type", "keysize", "link-mtu", "tun-mtu-extra", "inactive", "mute-replay-warnings",
+            "replay-window", "ignore-unknown-option", "pull-filter"
+        };
+        private static readonly HashSet<string> AllowedOpenVpnInlineBlocks = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "extra-certs", "peer-fingerprint"
+        };
 
         private static HttpClient CreateHttpClient()
         {
-            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("MouAlaCare/9.3.1");
+            var client = new HttpClient
+            {
+                Timeout = TimeSpan.FromSeconds(12),
+                MaxResponseContentBufferSize = 8 * 1024 * 1024 // 8 MB safety cap
+            };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("MouAlaCare/9.8.1");
             return client;
         }
 
+        // SECURITY (v9.4.0): Store WireGuard configs inside admin-only protected directory to prevent standard-user TOCTOU
         public static string GetWireGuardDirectory()
         {
-            string d = Path.Combine(SystemEngine.GetDataDirectory(), "WireGuard");
+            string d = Path.Combine(SystemEngine.GetProtectedDirectory(), "WireGuard");
+            if (Directory.Exists(d) && SystemEngine.IsReparsePoint(d))
+                throw new UnauthorizedAccessException("Refusing to use reparse-point WireGuard directory.");
             Directory.CreateDirectory(d);
             return d;
         }
@@ -155,28 +192,168 @@ namespace MouAlaCare.Services
                 return (false, "Config file is empty.", "ملف الإعداد فارغ.");
             if (content.Length > 65536)
                 return (false, "Config file is unexpectedly large (> 64 KB).", "حجم ملف الإعداد كبير بشكل غير طبيعي.");
-            if (content.IndexOf("[Interface]", StringComparison.OrdinalIgnoreCase) < 0 ||
-                content.IndexOf("[Peer]", StringComparison.OrdinalIgnoreCase) < 0)
+
+            string currentSection = "";
+            bool hasInterface = false, hasPeer = false, hasPrivateKey = false, currentPeerHasPublicKey = false;
+            var currentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var lines = content.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+
+            foreach (string rawLine in lines)
+            {
+                string line = rawLine.Trim();
+                if (string.IsNullOrEmpty(line) || line.StartsWith("#") || line.StartsWith(";"))
+                    continue;
+
+                if (line.StartsWith("[") && line.EndsWith("]"))
+                {
+                    string nextSection = line.Substring(1, line.Length - 2).Trim();
+                    if (currentSection.Equals("Peer", StringComparison.OrdinalIgnoreCase) && !currentPeerHasPublicKey)
+                        return (false, "Each WireGuard [Peer] section must contain a PublicKey.", "كل قسم [Peer] يجب أن يحتوي على PublicKey.");
+
+                    if (nextSection.Equals("Interface", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (hasInterface)
+                            return (false, "Duplicate WireGuard [Interface] section.", "يوجد تكرار لقسم [Interface].");
+                        hasInterface = true;
+                    }
+                    else if (nextSection.Equals("Peer", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasPeer = true;
+                        currentPeerHasPublicKey = false;
+                    }
+                    else
+                    {
+                        return (false, $"Blocked for security: unexpected WireGuard section [{nextSection}].", $"تم الرفض لأسباب أمنية: قسم غير معروف [{nextSection}].");
+                    }
+
+                    currentSection = nextSection;
+                    currentKeys.Clear();
+                    continue;
+                }
+
+                int eq = line.IndexOf('=');
+                if (eq <= 0)
+                    return (false, "Invalid WireGuard config line syntax.", "صيغة سطر غير صالحة في ملف WireGuard.");
+
+                string key = line.Substring(0, eq).Trim();
+                string value = line.Substring(eq + 1).Trim();
+                if (string.IsNullOrWhiteSpace(value))
+                    return (false, $"WireGuard key '{key}' has an empty value.", $"قيمة تعليمة WireGuard '{key}' فارغة.");
+                if (!currentKeys.Add(key))
+                    return (false, $"Duplicate WireGuard key '{key}' in [{currentSection}].", $"تعليمة WireGuard مكررة '{key}' في [{currentSection}].");
+
+                if (key.Equals("PreUp", StringComparison.OrdinalIgnoreCase) ||
+                    key.Equals("PostUp", StringComparison.OrdinalIgnoreCase) ||
+                    key.Equals("PreDown", StringComparison.OrdinalIgnoreCase) ||
+                    key.Equals("PostDown", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (false,
+                        "Blocked for security: config contains PreUp/PostUp/PreDown/PostDown shell commands.",
+                        "تم الرفض لأسباب أمنية: الملف يحتوي على أوامر تشغيل تلقائية (PreUp/PostUp/PreDown/PostDown).");
+                }
+
+                if (currentSection.Equals("Interface", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!AllowedWgInterfaceKeys.Contains(key))
+                        return (false, $"Blocked for security: disallowed WireGuard [Interface] key '{key}'.", $"تم الرفض لأسباب أمنية: تعليمة غير مسموحة في [Interface]: '{key}'.");
+                    if (key.Equals("PrivateKey", StringComparison.OrdinalIgnoreCase)) hasPrivateKey = true;
+                }
+                else if (currentSection.Equals("Peer", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!AllowedWgPeerKeys.Contains(key))
+                        return (false, $"Blocked for security: disallowed WireGuard [Peer] key '{key}'.", $"تم الرفض لأسباب أمنية: تعليمة غير مسموحة في [Peer]: '{key}'.");
+                    if (key.Equals("PublicKey", StringComparison.OrdinalIgnoreCase)) currentPeerHasPublicKey = true;
+                }
+                else
+                {
+                    return (false, "Key found outside [Interface] or [Peer] section.", "تعليمة خارج قسم [Interface] أو [Peer].");
+                }
+            }
+
+            if (currentSection.Equals("Peer", StringComparison.OrdinalIgnoreCase) && !currentPeerHasPublicKey)
+                return (false, "Each WireGuard [Peer] section must contain a PublicKey.", "كل قسم [Peer] يجب أن يحتوي على PublicKey.");
+            if (!hasInterface || !hasPeer)
                 return (false, "Missing required [Interface] or [Peer] WireGuard section.", "الملف لا يحتوي على أقسام [Interface] و [Peer] المطلوبة.");
-            if (content.IndexOf("PrivateKey", StringComparison.OrdinalIgnoreCase) < 0 ||
-                content.IndexOf("PublicKey", StringComparison.OrdinalIgnoreCase) < 0)
+            if (!hasPrivateKey || !currentPeerHasPublicKey)
                 return (false, "Missing PrivateKey or PublicKey field.", "الملف يفتقد حقول PrivateKey أو PublicKey.");
-            if (UnsafeWgHookRegex.IsMatch(content))
-                return (false,
-                    "Blocked for security: config contains PreUp/PostUp/PreDown/PostDown shell commands.",
-                    "تم الرفض لأسباب أمنية: الملف يحتوي على أوامر تشغيل تلقائية (PreUp/PostUp/PreDown/PostDown).");
 
             return (true, "OK", "سليم");
         }
 
         public static bool IsValidWireGuardConfigContent(string content) => ValidateWireGuardConfigContent(content).Valid;
 
+        // SECURITY (v9.4.1): Strict Allowlist parser for OpenVPN configs — rejects `config` external includes,
+        // `management`, `setenv`, `script-security`, `up`/`down`, `plugin`, and any unrecognized directive.
+        private static bool IsValidOpenVpnRemoteDirective(string line)
+        {
+            string[] parts = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2 || parts.Length > 4) return false;
+
+            string host = parts[1].Trim('[', ']');
+            if (IPAddress.TryParse(host, out _))
+            {
+                // IP literal accepted.
+            }
+            else if (Uri.CheckHostName(host) != UriHostNameType.Dns || host.Length > 253 || host.Contains(".."))
+            {
+                return false;
+            }
+
+            if (parts.Length >= 3 && (!int.TryParse(parts[2], out int port) || port < 1 || port > 65535))
+                return false;
+            if (parts.Length == 4 && !new[] { "udp", "udp4", "udp6", "tcp", "tcp4-client", "tcp6-client", "tcp-client" }
+                .Contains(parts[3], StringComparer.OrdinalIgnoreCase))
+                return false;
+            return true;
+        }
+
         public static bool IsValidOpenVpnConfigContent(string content)
         {
             if (string.IsNullOrWhiteSpace(content) || content.Length > 262144) return false;
-            if (content.IndexOf("remote ", StringComparison.OrdinalIgnoreCase) < 0) return false;
-            if (UnsafeOvpnHookRegex.IsMatch(content)) return false;
-            return true;
+
+            bool hasRemote = false;
+            string inBlock = null;
+            var seenBlocks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var lines = content.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+
+            foreach (string rawLine in lines)
+            {
+                string line = rawLine.Trim();
+                if (string.IsNullOrEmpty(line)) continue;
+
+                if (inBlock != null)
+                {
+                    // Inline certificate/key blocks are data only; nested tags are rejected.
+                    if (line.StartsWith("<", StringComparison.Ordinal) && line.EndsWith(">", StringComparison.Ordinal))
+                    {
+                        if (!line.Equals($"</{inBlock}>", StringComparison.OrdinalIgnoreCase)) return false;
+                        inBlock = null;
+                    }
+                    continue;
+                }
+
+                if (line.StartsWith("#") || line.StartsWith(";")) continue;
+
+                if (line.StartsWith("<", StringComparison.Ordinal) && line.EndsWith(">", StringComparison.Ordinal) && !line.StartsWith("</", StringComparison.Ordinal))
+                {
+                    string tag = line.Substring(1, line.Length - 2).Trim();
+                    if (!AllowedOpenVpnInlineBlocks.Contains(tag) || !seenBlocks.Add(tag)) return false;
+                    inBlock = tag;
+                    continue;
+                }
+
+                int splitIdx = line.IndexOfAny(new[] { ' ', '\t' });
+                string directive = splitIdx > 0 ? line.Substring(0, splitIdx) : line;
+                if (!AllowedOpenVpnDirectives.Contains(directive)) return false;
+
+                if (directive.Equals("remote", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!IsValidOpenVpnRemoteDirective(line)) return false;
+                    hasRemote = true;
+                }
+            }
+
+            return hasRemote && inBlock == null;
         }
 
         public static string FindWarpCliExe()
@@ -189,7 +366,7 @@ namespace MouAlaCare.Services
                 Path.Combine(pf86, @"Cloudflare\Cloudflare WARP\warp-cli.exe")
             };
             foreach (var c in candidates)
-                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
+                if (SystemEngine.IsTrustedInstalledExecutablePath(c) && SystemEngine.VerifyAuthenticodeSignature(c)) return c;
             return null;
         }
 
@@ -203,7 +380,7 @@ namespace MouAlaCare.Services
                 Path.Combine(pf86, @"WireGuard\wireguard.exe")
             };
             foreach (var c in candidates)
-                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
+                if (SystemEngine.IsTrustedInstalledExecutablePath(c) && SystemEngine.VerifyAuthenticodeSignature(c)) return c;
             return null;
         }
 
@@ -219,43 +396,8 @@ namespace MouAlaCare.Services
                 Path.Combine(pf86, @"Proton Technologies\ProtonVPN\ProtonVPN.exe")
             };
             foreach (var c in candidates)
-                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
+                if (SystemEngine.IsTrustedInstalledExecutablePath(c) && SystemEngine.VerifyAuthenticodeSignature(c)) return c;
             return null;
-        }
-
-        private static (int ExitCode, string StdOut, string StdErr) RunExactArgs(string exePath, IEnumerable<string> args, int timeoutMs = 15000)
-        {
-            if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
-                return (-1, "", "Executable not found: " + exePath);
-
-            var psi = new ProcessStartInfo
-            {
-                FileName = exePath,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                WorkingDirectory = SystemEngine.SystemDir
-            };
-            if (args != null)
-                foreach (var a in args) psi.ArgumentList.Add(a ?? string.Empty);
-
-            using (var p = Process.Start(psi))
-            {
-                Task<string> outTask = p.StandardOutput.ReadToEndAsync();
-                Task<string> errTask = p.StandardError.ReadToEndAsync();
-
-                if (!p.WaitForExit(timeoutMs))
-                {
-                    try { p.Kill(true); } catch { }
-                }
-                try { Task.WaitAll(new Task[] { outTask, errTask }, 3000); } catch { }
-
-                string stdout = outTask.IsCompletedSuccessfully ? outTask.Result : "";
-                string stderr = errTask.IsCompletedSuccessfully ? errTask.Result : "";
-                int code = p.HasExited ? p.ExitCode : -1;
-                return (code, stdout, stderr);
-            }
         }
 
         // ====================================================================
@@ -379,13 +521,14 @@ namespace MouAlaCare.Services
                     continue;
                 if (!seenIps.Add(ip)) continue;
 
-                string host = cols[0].Trim();
+                string host = SystemEngine.SanitizeDisplay(cols[0].Trim());
                 long.TryParse(cols[2].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long score);
                 int.TryParse(cols[3].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int ping);
                 double.TryParse(cols[4].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double speedBps);
                 string countryLong = cols[5].Trim();
                 string countryShort = cols[6].Trim().ToUpperInvariant();
                 if (countryShort == "UK") countryShort = "GB";
+                if (!Iso2CountryRegex.IsMatch(countryShort)) countryShort = "";
                 int.TryParse(cols[7].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int sessions);
                 string ovpnB64 = cols[14].Trim();
 
@@ -422,7 +565,7 @@ namespace MouAlaCare.Services
                 return (false, arabic ? "أداة rasdial.exe غير متاحة في النظام." : "rasdial.exe not found.");
 
             // Disconnect any previous VPN Gate session cleanly
-            RunExactArgs(rasdial, new[] { VpnGateProfileName, "/DISCONNECT" }, 8000);
+            SystemEngine.RunHiddenArgs(rasdial, new[] { VpnGateProfileName, "/DISCONNECT" }, 8000);
 
             // Create / recreate Windows built-in L2TP/IPsec profile with standard VPN Gate PSK ("vpn")
             string ps =
@@ -438,7 +581,7 @@ namespace MouAlaCare.Services
             }
 
             // Dial with standard public VPN Gate credentials ("vpn" / "vpn") via ArgumentList
-            var dial = RunExactArgs(rasdial, new[] { VpnGateProfileName, "vpn", "vpn" }, dialTimeoutMs);
+            var dial = SystemEngine.RunHiddenArgs(rasdial, new[] { VpnGateProfileName, "vpn", "vpn" }, dialTimeoutMs);
             if (dial.ExitCode == 0)
             {
                 return (true, arabic
@@ -524,7 +667,7 @@ namespace MouAlaCare.Services
         {
             string rasdial = SystemEngine.ResolveExe("rasdial.exe");
             if (rasdial != null)
-                RunExactArgs(rasdial, new[] { VpnGateProfileName, "/DISCONNECT" }, 12000);
+                SystemEngine.RunHiddenArgs(rasdial, new[] { VpnGateProfileName, "/DISCONNECT" }, 12000);
 
             SystemEngine.RunHiddenPowerShellScript($"Remove-VpnConnection -Name '{VpnGateProfileName}' -Force -ErrorAction SilentlyContinue", 10000);
             return (true, arabic ? "تم فصل اتصال سيرفر الدولة وإزالة الملف المؤقت بنجاح." : "Disconnected country VPN and cleaned up temporary profile.");
@@ -544,9 +687,16 @@ namespace MouAlaCare.Services
 
                 string dir = Path.Combine(SystemEngine.GetReportsDirectory(), "OpenVPN");
                 Directory.CreateDirectory(dir);
-                string cc = string.IsNullOrWhiteSpace(server.CountryCode) ? "VPN" : server.CountryCode;
-                string safeIp = (server.Ip ?? "server").Replace('.', '_');
-                string outFile = Path.Combine(dir, $"VPNGate_{cc}_{safeIp}.ovpn");
+                string cc = (!string.IsNullOrWhiteSpace(server.CountryCode) && Iso2CountryRegex.IsMatch(server.CountryCode.Trim().ToUpperInvariant()))
+                    ? server.CountryCode.Trim().ToUpperInvariant()
+                    : "VPN";
+                string safeIp = IPAddress.TryParse((server.Ip ?? "").Trim(), out var validIp)
+                    ? validIp.ToString().Replace('.', '_')
+                    : "server";
+                string outFile = Path.GetFullPath(Path.Combine(dir, $"VPNGate_{cc}_{safeIp}.ovpn"));
+                string normDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (!outFile.StartsWith(normDir, StringComparison.OrdinalIgnoreCase))
+                    return (false, "", arabic ? "مسار الحفظ غير آمن." : "Unsafe output path.");
                 File.WriteAllText(outFile, text, new UTF8Encoding(false));
 
                 return (true, outFile, arabic ? $"تم حفظ ملف OpenVPN الآمن في:\n{outFile}" : $"Saved sanitized OpenVPN config to:\n{outFile}");
@@ -566,7 +716,7 @@ namespace MouAlaCare.Services
             if (cli == null)
                 return (false, false, arabic ? "غير مثبّت (تثبيت بضغطة واحدة عبر Winget)" : "Not installed (1-click install via Winget)");
 
-            var res = RunExactArgs(cli, new[] { "status" }, 8000);
+            var res = SystemEngine.RunHiddenArgs(cli, new[] { "status" }, 8000);
             string outTxt = (res.StdOut ?? "") + " " + (res.StdErr ?? "");
             bool connected = outTxt.IndexOf("Status update: Connected", StringComparison.OrdinalIgnoreCase) >= 0
                           || (outTxt.IndexOf("Connected", StringComparison.OrdinalIgnoreCase) >= 0
@@ -590,20 +740,20 @@ namespace MouAlaCare.Services
 
             if (connect)
             {
-                var regCheck = RunExactArgs(cli, new[] { "registration", "show" }, 8000);
+                var regCheck = SystemEngine.RunHiddenArgs(cli, new[] { "registration", "show" }, 8000);
                 string regOut = (regCheck.StdOut ?? "") + (regCheck.StdErr ?? "");
                 if (regCheck.ExitCode != 0 || regOut.IndexOf("Missing", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    RunExactArgs(cli, new[] { "--accept-tos", "registration", "new" }, 15000);
+                    SystemEngine.RunHiddenArgs(cli, new[] { "--accept-tos", "registration", "new" }, 15000);
                 }
-                var res = RunExactArgs(cli, new[] { "connect" }, 15000);
+                var res = SystemEngine.RunHiddenArgs(cli, new[] { "connect" }, 15000);
                 if (res.ExitCode == 0)
                     return (true, arabic ? "تم الاتصال بـ Cloudflare WARP (تشفير محلي)." : "Cloudflare WARP connected (local encryption).");
                 return (false, string.IsNullOrWhiteSpace(res.StdErr) ? res.StdOut.Trim() : res.StdErr.Trim());
             }
             else
             {
-                var res = RunExactArgs(cli, new[] { "disconnect" }, 12000);
+                var res = SystemEngine.RunHiddenArgs(cli, new[] { "disconnect" }, 12000);
                 if (res.ExitCode == 0)
                     return (true, arabic ? "تم فصل Cloudflare WARP بنجاح." : "Cloudflare WARP disconnected.");
                 return (false, string.IsNullOrWhiteSpace(res.StdErr) ? res.StdOut.Trim() : res.StdErr.Trim());
@@ -712,15 +862,20 @@ namespace MouAlaCare.Services
             if (wg == null)
                 return (false, arabic ? "برنامج WireGuard الرسمي غير مثبّت. اضغط 'تثبيت WireGuard' أولاً." : "Official WireGuard is not installed. Click 'Install WireGuard' first.");
 
-            if (string.IsNullOrWhiteSpace(configPath) || !File.Exists(configPath))
-                return (false, arabic ? "ملف الإعداد غير موجود." : "Config file not found.");
+            if (string.IsNullOrWhiteSpace(configPath) || !File.Exists(configPath) || SystemEngine.IsReparsePoint(configPath))
+                return (false, arabic ? "ملف الإعداد غير موجود أو غير آمن." : "Config file not found or unsafe.");
 
-            string content = File.ReadAllText(configPath, Encoding.UTF8);
+            string managedDir = Path.GetFullPath(GetWireGuardDirectory()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string fullConfig = Path.GetFullPath(configPath);
+            if (!fullConfig.StartsWith(managedDir, StringComparison.OrdinalIgnoreCase))
+                return (false, arabic ? "يُسمح بتشغيل ملفات WireGuard المستوردة داخل المجلد المحمي فقط." : "Only WireGuard configs inside the protected directory may be started.");
+
+            string content = File.ReadAllText(fullConfig, Encoding.UTF8);
             var check = ValidateWireGuardConfigContent(content);
             if (!check.Valid)
                 return (false, arabic ? check.ReasonAr : check.ReasonEn);
 
-            var res = RunExactArgs(wg, new[] { "/installtunnelservice", configPath }, 15000);
+            var res = SystemEngine.RunHiddenArgs(wg, new[] { "/installtunnelservice", fullConfig }, 15000);
             if (res.ExitCode == 0)
                 return (true, arabic ? "تم تشغيل نفق WireGuard بنجاح." : "WireGuard tunnel connected.");
 
@@ -738,7 +893,7 @@ namespace MouAlaCare.Services
             if (!IsSafeTunnelName(tunnelName))
                 return (false, arabic ? "اسم النفق غير صالح." : "Invalid tunnel name.");
 
-            var res = RunExactArgs(wg, new[] { "/uninstalltunnelservice", tunnelName }, 15000);
+            var res = SystemEngine.RunHiddenArgs(wg, new[] { "/uninstalltunnelservice", tunnelName }, 15000);
             if (res.ExitCode == 0)
                 return (true, arabic ? $"تم فصل نفق WireGuard: {tunnelName}" : $"Disconnected WireGuard tunnel: {tunnelName}");
 
@@ -768,44 +923,80 @@ namespace MouAlaCare.Services
         // ====================================================================
         // 5. WINDOWS BUILT-IN VPN PROFILES (Get-VpnConnection / rasdial)
         // ====================================================================
+        // PERF (v9.5.0): Read Windows VPN profiles directly from rasphone.pbk + rasdial.exe (zero PowerShell startup overhead)
         public static List<WindowsVpnRow> GetWindowsVpnConnections()
         {
             var list = new List<WindowsVpnRow>();
             try
             {
-                string ps =
-                    "$v = Get-VpnConnection -ErrorAction SilentlyContinue; " +
-                    "if ($v) { $v | ForEach-Object { [PSCustomObject]@{ Name=[string]$_.Name; Server=[string]$_.ServerAddress; Type=[string]$_.TunnelType; Status=[string]$_.ConnectionStatus } } | ConvertTo-Json -Compress }";
-
-                var res = SystemEngine.RunHiddenPowerShellScript(ps, 15000);
-                string json = (res.StdOut ?? "").Trim();
-                if (string.IsNullOrWhiteSpace(json)) return list;
-
-                void ParseOne(JsonElement el)
+                var activeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                string rasdial = SystemEngine.ResolveSystemExe("rasdial.exe");
+                if (rasdial != null)
                 {
-                    string name = el.TryGetProperty("Name", out var n) ? (n.GetString() ?? "") : "";
-                    string srv  = el.TryGetProperty("Server", out var s) ? (s.GetString() ?? "") : "";
-                    string typ  = el.TryGetProperty("Type", out var t) ? (t.GetString() ?? "") : "";
-                    string st   = el.TryGetProperty("Status", out var c) ? (c.GetString() ?? "") : "";
-                    if (!string.IsNullOrWhiteSpace(name))
+                    var activeRes = SystemEngine.RunHiddenArgs(rasdial, Array.Empty<string>(), 5000);
+                    foreach (var line in (activeRes.StdOut ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                     {
-                        list.Add(new WindowsVpnRow
-                        {
-                            Name = name,
-                            ServerAddress = srv,
-                            TunnelType = typ,
-                            Status = st,
-                            IsConnected = st.Equals("Connected", StringComparison.OrdinalIgnoreCase)
-                        });
+                        string t = line.Trim();
+                        if (!string.IsNullOrEmpty(t)) activeNames.Add(t);
                     }
                 }
 
-                using (var doc = JsonDocument.Parse(json))
+                string[] pbkPaths =
                 {
-                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
-                        foreach (var el in doc.RootElement.EnumerateArray()) ParseOne(el);
-                    else if (doc.RootElement.ValueKind == JsonValueKind.Object)
-                        ParseOne(doc.RootElement);
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Network\Connections\Pbk\rasphone.pbk"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Microsoft\Network\Connections\Pbk\rasphone.pbk")
+                };
+
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var pbk in pbkPaths)
+                {
+                    if (!File.Exists(pbk)) continue;
+                    string currentName = null, server = "", vpnStrat = "0";
+                    void FlushEntry()
+                    {
+                        if (string.IsNullOrWhiteSpace(currentName) || !seen.Add(currentName)) return;
+                        string typeLabel = vpnStrat switch
+                        {
+                            "1" => "PPTP",
+                            "2" => "PPTP",
+                            "3" => "L2TP",
+                            "4" => "L2TP",
+                            "5" => "SSTP",
+                            "6" => "SSTP",
+                            "7" => "IKEv2",
+                            "8" => "IKEv2",
+                            _ => "Automatic"
+                        };
+                        bool isConn = activeNames.Contains(currentName);
+                        list.Add(new WindowsVpnRow
+                        {
+                            Name = currentName,
+                            ServerAddress = string.IsNullOrWhiteSpace(server) ? "-" : server,
+                            TunnelType = typeLabel,
+                            Status = isConn ? "Connected" : "Disconnected",
+                            IsConnected = isConn
+                        });
+                    }
+
+                    foreach (var raw in File.ReadLines(pbk, Encoding.UTF8))
+                    {
+                        string line = raw.Trim();
+                        if (line.StartsWith("[") && line.EndsWith("]"))
+                        {
+                            FlushEntry();
+                            currentName = line.Substring(1, line.Length - 2).Trim();
+                            server = "";
+                            vpnStrat = "0";
+                        }
+                        else if (currentName != null)
+                        {
+                            if (line.StartsWith("PhoneNumber=", StringComparison.OrdinalIgnoreCase))
+                                server = line.Substring("PhoneNumber=".Length).Trim();
+                            else if (line.StartsWith("VpnStrategy=", StringComparison.OrdinalIgnoreCase))
+                                vpnStrat = line.Substring("VpnStrategy=".Length).Trim();
+                        }
+                    }
+                    FlushEntry();
                 }
             }
             catch { }
@@ -821,7 +1012,7 @@ namespace MouAlaCare.Services
             if (rasdial == null)
                 return (false, arabic ? "أداة rasdial.exe غير متاحة." : "rasdial.exe not found.");
 
-            var res = RunExactArgs(rasdial, new[] { vpnName }, 25000);
+            var res = SystemEngine.RunHiddenArgs(rasdial, new[] { vpnName }, 25000);
             if (res.ExitCode == 0)
                 return (true, arabic ? $"تم الاتصال بـ VPN: {vpnName}" : $"Connected to VPN: {vpnName}");
 
@@ -840,7 +1031,7 @@ namespace MouAlaCare.Services
             if (rasdial == null)
                 return (false, arabic ? "أداة rasdial.exe غير متاحة." : "rasdial.exe not found.");
 
-            var res = RunExactArgs(rasdial, new[] { vpnName, "/DISCONNECT" }, 15000);
+            var res = SystemEngine.RunHiddenArgs(rasdial, new[] { vpnName, "/DISCONNECT" }, 15000);
             return res.ExitCode == 0
                 ? (true, arabic ? $"تم فصل اتصال VPN: {vpnName}" : $"Disconnected VPN: {vpnName}")
                 : (false, arabic ? "الاتصال غير نشط حالياً." : "VPN connection was not active.");
@@ -898,6 +1089,7 @@ namespace MouAlaCare.Services
         public static (bool Success, string Summary) DisconnectAllVpnsAndRestoreDirectNet(bool arabic)
         {
             var actions = new List<string>();
+            var failures = new List<string>();
 
             // 1. Disconnect & clean up ALL Windows built-in VPNs + VPN Gate temporary profile
             try
@@ -905,8 +1097,8 @@ namespace MouAlaCare.Services
                 string rasdial = SystemEngine.ResolveExe("rasdial.exe");
                 if (rasdial != null)
                 {
-                    RunExactArgs(rasdial, new[] { VpnGateProfileName, "/DISCONNECT" }, 8000);
-                    var allRas = RunExactArgs(rasdial, new[] { "/DISCONNECT" }, 10000);
+                    SystemEngine.RunHiddenArgs(rasdial, new[] { VpnGateProfileName, "/DISCONNECT" }, 8000);
+                    var allRas = SystemEngine.RunHiddenArgs(rasdial, new[] { "/DISCONNECT" }, 10000);
                     if (allRas.ExitCode == 0)
                         actions.Add(arabic ? "فصل اتصالات VPN ويندوز (L2TP/IKEv2)" : "Disconnected Windows VPNs");
                 }
@@ -921,9 +1113,11 @@ namespace MouAlaCare.Services
                 string warpCli = FindWarpCliExe();
                 if (warpCli != null)
                 {
-                    var wr = RunExactArgs(warpCli, new[] { "disconnect" }, 12000);
+                    var wr = SystemEngine.RunHiddenArgs(warpCli, new[] { "disconnect" }, 12000);
                     if (wr.ExitCode == 0)
                         actions.Add(arabic ? "فصل Cloudflare WARP" : "Disconnected Cloudflare WARP");
+                    else
+                        failures.Add(arabic ? $"تعذّر فصل Cloudflare WARP (رمز {wr.ExitCode})" : $"Could not disconnect Cloudflare WARP (exit {wr.ExitCode})");
                 }
             }
             catch { }
@@ -947,14 +1141,15 @@ namespace MouAlaCare.Services
                 {
                     if (wgExe != null && IsSafeTunnelName(tun))
                     {
-                        var r = RunExactArgs(wgExe, new[] { "/uninstalltunnelservice", tun }, 10000);
+                        var r = SystemEngine.RunHiddenArgs(wgExe, new[] { "/uninstalltunnelservice", tun }, 10000);
                         if (r.ExitCode == 0) wgStopped++;
+                        else failures.Add(arabic ? $"تعذّر إيقاف نفق WireGuard {tun} (رمز {r.ExitCode})" : $"Could not stop WireGuard tunnel {tun} (exit {r.ExitCode})");
                     }
                     else
                     {
                         string scSvc = "WireGuardTunnel$" + tun;
                         if (ItEngineerEngine.IsSafeServiceName(scSvc.Replace("$", "")))
-                            SystemEngine.RunHidden("sc.exe", $"stop \"{scSvc}\"", 8000);
+                            SystemEngine.RunHiddenArgs("sc.exe", new[] { "stop", scSvc }, 8000);
                     }
                 }
                 if (wgStopped > 0)
@@ -975,12 +1170,27 @@ namespace MouAlaCare.Services
                         {
                             if (!p.HasExited)
                             {
+                                string processPath = null;
+                                try { processPath = p.MainModule?.FileName; } catch { }
+                                bool trusted = !string.IsNullOrEmpty(processPath)
+                                    && SystemEngine.IsTrustedInstalledExecutablePath(processPath)
+                                    && SystemEngine.VerifyAuthenticodeSignature(processPath);
+                                if (!trusted)
+                                {
+                                    failures.Add(arabic
+                                        ? $"تم تخطي عملية {procName} لأن مسارها أو توقيعها غير موثوق"
+                                        : $"Skipped {procName} process because its path/signature was not trusted");
+                                    continue;
+                                }
                                 p.Kill(true);
                                 p.WaitForExit(2500);
                                 closedApps++;
                             }
                         }
-                        catch { }
+                        catch
+                        {
+                            failures.Add(arabic ? $"تعذّر إغلاق تطبيق {procName}" : $"Could not close {procName}");
+                        }
                         finally { try { p.Dispose(); } catch { } }
                     }
                 }
@@ -992,14 +1202,17 @@ namespace MouAlaCare.Services
             // 5. Stop lingering VPN daemon services ONLY if a tunnel adapter is still stuck Up
             try
             {
-                string[] stuckServices = { "ProtonVPN WireGuard", "ProtonVPN Service", "OpenVPNService", "OpenVPNServiceInteractive" };
-                foreach (var svc in stuckServices)
+                if (!string.IsNullOrWhiteSpace(DetectActiveVpnAdapterName()))
                 {
-                    SystemEngine.RunHidden("net.exe", $"stop \"{svc}\"", 8000);
+                    string[] stuckServices = { "ProtonVPN WireGuard", "ProtonVPN Service", "OpenVPNService", "OpenVPNServiceInteractive" };
+                    foreach (var svc in stuckServices)
+                    {
+                        SystemEngine.RunHiddenArgs("net.exe", new[] { "stop", svc }, 8000);
+                    }
                 }
                 if (IsAdapterUpMatching("cloudflare") || IsAdapterUpMatching("warp"))
                 {
-                    SystemEngine.RunHidden("net.exe", "stop CloudflareWARP", 8000);
+                    SystemEngine.RunHiddenArgs("net.exe", new[] { "stop", "CloudflareWARP" }, 8000);
                 }
             }
             catch { }
@@ -1023,27 +1236,44 @@ namespace MouAlaCare.Services
                 var dnsRes = SystemEngine.RunHiddenPowerShellScript(psDns, 12000);
                 if ((dnsRes.StdOut ?? "").Contains("DNS_RESET=") && !(dnsRes.StdOut ?? "").Contains("DNS_RESET=0"))
                     actions.Add(arabic ? "إعادة DNS التلقائي للشركة (DHCP)" : "Restored DHCP/Company DNS");
+                if (dnsRes.ExitCode != 0)
+                    failures.Add(arabic ? "تعذّرت إعادة ضبط DNS" : "Could not reset DNS presets");
             }
             catch { }
 
             // 7. Flush stale VPN DNS cache & re-register with company/local network
             try
             {
-                SystemEngine.RunHidden("ipconfig.exe", "/flushdns", 8000);
-                SystemEngine.RunHidden("ipconfig.exe", "/registerdns", 8000);
-                actions.Add(arabic ? "تنظيف كاش DNS (flushdns)" : "Flushed DNS cache");
+                var flush = SystemEngine.RunHiddenArgs("ipconfig.exe", new[] { "/flushdns" }, 8000);
+                SystemEngine.RunHiddenArgs("ipconfig.exe", new[] { "/registerdns" }, 8000);
+                if (flush.ExitCode == 0)
+                    actions.Add(arabic ? "تنظيف كاش DNS (flushdns)" : "Flushed DNS cache");
+                else
+                    failures.Add(arabic ? "تعذّر تنظيف كاش DNS" : "Could not flush DNS cache");
             }
             catch { }
 
-            string summary = actions.Count > 0
-                ? (arabic
-                    ? "تم فصل جميع الـ VPN واستعادة الاتصال المباشر بنجاح:\n• " + string.Join("\n• ", actions)
-                    : "All VPNs disconnected & direct/company network restored:\n• " + string.Join("\n• ", actions))
-                : (arabic
-                    ? "تم فحص الشبكة وتنظيف كاش DNS — أنت الآن على الاتصال المباشر."
-                    : "Network verified & DNS flushed — you are now on direct connection.");
+            string summary;
+            if (failures.Count == 0)
+            {
+                summary = actions.Count > 0
+                    ? (arabic
+                        ? "تم فصل جميع الـ VPN واستعادة الاتصال المباشر بنجاح:\n• " + string.Join("\n• ", actions)
+                        : "All VPNs disconnected & direct/company network restored:\n• " + string.Join("\n• ", actions))
+                    : (arabic
+                        ? "تم فحص الشبكة — لم يتم العثور على اتصال VPN نشط يحتاج إلى فصل."
+                        : "Network checked — no active VPN connection needed disconnecting.");
+            }
+            else
+            {
+                summary = arabic
+                    ? "انتهى فصل الـ VPN مع تحذيرات. ما تم:\n• " + string.Join("\n• ", actions.Count > 0 ? actions : new List<string> { "لا إجراءات مكتملة" })
+                      + "\n\nما لم يكتمل:\n• " + string.Join("\n• ", failures)
+                    : "VPN disconnect finished with warnings. Completed:\n• " + string.Join("\n• ", actions.Count > 0 ? actions : new List<string> { "No completed actions" })
+                      + "\n\nNot completed:\n• " + string.Join("\n• ", failures);
+            }
 
-            return (true, summary);
+            return (failures.Count == 0, summary);
         }
 
     }

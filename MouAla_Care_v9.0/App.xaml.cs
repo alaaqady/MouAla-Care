@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -59,6 +60,18 @@ namespace MouAlaCare
             };
         }
 
+        private static readonly Regex ProductKeyRegex = new Regex(@"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b", RegexOptions.Compiled);
+        private static readonly Regex PrivateKeyLineRegex = new Regex(@"(PrivateKey\s*=\s*)([^\r\n]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        // SECURITY (v9.4.0): Redact product keys and VPN private keys before persisting diagnostics
+        public static string SanitizeLogText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            string s = ProductKeyRegex.Replace(text, "XXXXX-XXXXX-XXXXX-XXXXX-[REDACTED]");
+            s = PrivateKeyLineRegex.Replace(s, "$1[REDACTED]");
+            return s;
+        }
+
         // Writes to %LOCALAPPDATA%\MouAlaCare\error.log, rotating at 1 MB so it cannot grow without bound
         public static void LogError(string context, Exception ex)
         {
@@ -73,9 +86,10 @@ namespace MouAlaCare
                         File.Move(file, file + ".old", true);
                 }
                 catch { }
+                string body = SanitizeLogText(ex == null ? "(no exception object)" : ex.ToString());
                 File.AppendAllText(file,
-                    "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + context + Environment.NewLine +
-                    (ex == null ? "(no exception object)" : ex.ToString()) + Environment.NewLine);
+                    "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + SanitizeLogText(context) + Environment.NewLine +
+                    body + Environment.NewLine);
             }
             catch { }
         }

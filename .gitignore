@@ -3,6 +3,7 @@ bin/
 obj/
 Publish/
 artifacts/
+release_dist/
 .vs/
 *.user
 *.suo

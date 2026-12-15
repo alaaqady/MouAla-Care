@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Management;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using MouAlaCare.Models;
 
 namespace MouAlaCare.Services
@@ -32,65 +34,73 @@ namespace MouAlaCare.Services
             return 0;
         }
 
-        // 1. Local Administrators Group Audit (SID S-1-5-32-544, Defender/EDR-safe temp .ps1)
+        // 1. Local Administrators Group Audit via native WMI (SID S-1-5-32-544, zero PowerShell startup overhead)
         public static List<AdminMemberRow> GetLocalAdministrators()
         {
             var rows = new List<AdminMemberRow>();
             try
             {
-                string ps =
-                    "$g = Get-LocalGroup -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue; " +
-                    "$m = if ($g) { Get-LocalGroupMember -Group $g -ErrorAction SilentlyContinue } else { Get-LocalGroupMember -Group 'Administrators' -ErrorAction SilentlyContinue }; " +
-                    "if ($m) { $m | ForEach-Object { [PSCustomObject]@{ Name=$_.Name; ObjectClass=[string]$_.ObjectClass; PrincipalSource=[string]$_.PrincipalSource; Sid=if($_.SID){$_.SID.Value}else{''} } } | ConvertTo-Json -Compress }";
-
-                var res = SystemEngine.RunHiddenPowerShellScript(ps, 20000);
-                string json = (res.StdOut ?? "").Trim();
-                if (string.IsNullOrWhiteSpace(json)) return rows;
-
-                void ParseOne(JsonElement el)
+                using (var s = new ManagementObjectSearcher(@"root\cimv2", "SELECT * FROM Win32_Group WHERE LocalAccount=True AND SID='S-1-5-32-544'"))
                 {
-                    rows.Add(new AdminMemberRow
+                    foreach (ManagementObject grp in s.Get())
                     {
-                        Name = GetJsonString(el, "Name"),
-                        ObjectClass = GetJsonString(el, "ObjectClass"),
-                        PrincipalSource = GetJsonString(el, "PrincipalSource"),
-                        Sid = GetJsonString(el, "Sid")
-                    });
-                }
+                        foreach (ManagementObject member in grp.GetRelated("Win32_Account"))
+                        {
+                            string dom = member["Domain"]?.ToString() ?? "";
+                            string name = member["Name"]?.ToString() ?? "";
+                            string sid = member["SID"]?.ToString() ?? "";
+                            bool isLocal = member["LocalAccount"] != null && Convert.ToBoolean(member["LocalAccount"]);
+                            string cls = member.ClassPath?.ClassName ?? "Account";
+                            string objClass = cls.IndexOf("Group", StringComparison.OrdinalIgnoreCase) >= 0 ? "Group" : "User";
 
-                using (var doc = JsonDocument.Parse(json))
-                {
-                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
-                        foreach (var el in doc.RootElement.EnumerateArray()) ParseOne(el);
-                    else if (doc.RootElement.ValueKind == JsonValueKind.Object)
-                        ParseOne(doc.RootElement);
+                            rows.Add(new AdminMemberRow
+                            {
+                                Name = string.IsNullOrEmpty(dom) ? name : $"{dom}\\{name}",
+                                ObjectClass = objClass,
+                                PrincipalSource = isLocal ? "Local" : "Domain / AzureAD",
+                                Sid = sid
+                            });
+                        }
+                        break;
+                    }
                 }
             }
             catch { }
             return rows;
         }
 
-        // 2. Security Log Audit (Event IDs: 4625, 4720, 4732 — Smart Arabic/English parser)
+        // 2. Security Log Audit via native wevtutil.exe XML (Event IDs: 4625, 4720, 4732 — zero PowerShell overhead)
         public static List<SecurityEventRow> GetSecurityAuditEvents(bool arabic)
         {
             var rows = new List<SecurityEventRow>();
             try
             {
-                string ps =
-                    "$ev = Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4720,4732,4625} -MaxEvents 50 -ErrorAction SilentlyContinue; " +
-                    "if ($ev) { $ev | ForEach-Object { [PSCustomObject]@{ Time=$_.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss'); Id=$_.Id; Message=[string]$_.Message } } | ConvertTo-Json -Compress }";
-
-                var res = SystemEngine.RunHiddenPowerShellScript(ps, 25000);
-                string json = (res.StdOut ?? "").Trim();
-                if (string.IsNullOrWhiteSpace(json)) return rows;
-
-                void ParseOne(JsonElement el)
+                var res = SystemEngine.RunHiddenArgs("wevtutil.exe", new[]
                 {
-                    int id = GetJsonInt(el, "Id");
-                    string time = GetJsonString(el, "Time");
-                    string msg = GetJsonString(el, "Message");
-                    var parsed = ParseSecurityEvent(id, time, msg, arabic);
+                    "qe", "Security",
+                    "/q:*[System[(EventID=4625 or EventID=4720 or EventID=4732)]]",
+                    "/c:50", "/rd:true", "/f:RenderedXml"
+                }, 15000, Encoding.UTF8);
 
+                string xmlText = (res.StdOut ?? "").Trim();
+                if (string.IsNullOrWhiteSpace(xmlText)) return rows;
+
+                var doc = XDocument.Parse("<Events>" + xmlText + "</Events>");
+                foreach (var ev in doc.Root.Elements())
+                {
+                    var sysEl = ev.Elements().FirstOrDefault(x => x.Name.LocalName == "System");
+                    if (sysEl == null) continue;
+
+                    string idStr = sysEl.Elements().FirstOrDefault(x => x.Name.LocalName == "EventID")?.Value ?? "0";
+                    int.TryParse(idStr, out int id);
+
+                    string rawTime = sysEl.Elements().FirstOrDefault(x => x.Name.LocalName == "TimeCreated")?.Attribute("SystemTime")?.Value ?? "";
+                    string time = DateTime.TryParse(rawTime, out var dt) ? dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : rawTime;
+
+                    var rendEl = ev.Elements().FirstOrDefault(x => x.Name.LocalName == "RenderingInfo");
+                    string msg = rendEl?.Elements().FirstOrDefault(x => x.Name.LocalName == "Message")?.Value ?? "";
+
+                    var parsed = ParseSecurityEvent(id, time, msg, arabic);
                     rows.Add(new SecurityEventRow
                     {
                         Time = time,
@@ -103,14 +113,6 @@ namespace MouAlaCare.Services
                                       "================================================================" + Environment.NewLine +
                                       msg
                     });
-                }
-
-                using (var doc = JsonDocument.Parse(json))
-                {
-                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
-                        foreach (var el in doc.RootElement.EnumerateArray()) ParseOne(el);
-                    else if (doc.RootElement.ValueKind == JsonValueKind.Object)
-                        ParseOne(doc.RootElement);
                 }
             }
             catch { }
@@ -257,7 +259,7 @@ namespace MouAlaCare.Services
                     foreach (var p in procs) { try { p.Dispose(); } catch { } }
                 }
 
-                var res = SystemEngine.RunHidden("netstat.exe", "-ano", 10000);
+                var res = SystemEngine.RunHiddenArgs("netstat.exe", new[] { "-ano" }, 10000);
                 string output = res.StdOut ?? "";
 
                 foreach (var rawLine in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))

@@ -45,11 +45,12 @@ namespace MouAlaCare
         // 6 Focused IT Pro Sections (Lean Edition)
         private readonly SidebarItem[] _sidebarItems =
         {
-            new SidebarItem { Key = "home",         Icon = "\uE80F",  En = "Home & Health",      Ar = "الرئيسية والصحة",       SubPages = new[] { "home" } },
-            new SidebarItem { Key = "printers",     Icon = "\uE749", En = "Printers & Scan",    Ar = "الطابعات والسكانر",     SubPages = new[] { "printers" } },
-            new SidebarItem { Key = "network",      Icon = "\uE774", En = "Network & Security", Ar = "الشبكة والأمان",        SubPages = new[] { "network", "security", "vpn" } },
-            new SidebarItem { Key = "repair",       Icon = "\uE90F",  En = "Repair & Cleanup",   Ar = "الإصلاح والصيانة",      SubPages = new[] { "repair", "cleanup", "smart", "tweaks" } },
-            new SidebarItem { Key = "drivers",      Icon = "\uE713",  En = "Manage & License",   Ar = "إدارة النظام والتراخيص", SubPages = new[] { "drivers", "license", "settings" } }
+            new SidebarItem { Key = "home",         Icon = "\uE80F", En = "Home & Health",      Ar = "الرئيسية والصحة",      SubPages = new[] { "home" } },
+            new SidebarItem { Key = "printers",     Icon = "\uE749", En = "Printers & Scan",    Ar = "الطابعات والسكانر",    SubPages = new[] { "printers" } },
+            new SidebarItem { Key = "network",      Icon = "\uE774", En = "Network & Security", Ar = "الشبكة والأمان",       SubPages = new[] { "network", "security", "vpn" } },
+            new SidebarItem { Key = "repair",       Icon = "\uE90F", En = "Repair & Cleanup",   Ar = "الإصلاح والصيانة",     SubPages = new[] { "repair", "cleanup", "smart", "tweaks" } },
+            new SidebarItem { Key = "apps",         Icon = "\uE71D", En = "Drivers & Apps",     Ar = "التعريفات والبرامج",   SubPages = new[] { "apps", "drivers" } },
+            new SidebarItem { Key = "license",      Icon = "\uE713", En = "License & Settings", Ar = "التراخيص والإعدادات",  SubPages = new[] { "license", "settings" } }
         };
 
         public MainWindow()
@@ -312,7 +313,7 @@ namespace MouAlaCare
                 (L("🛒 Winget App Catalog (WinUtil)", "🛒 كتالوج البرامج المصنّف (WinUtil)"), () => { var w = new WingetCatalogWindow(_settings.IsArabic) { Owner = this }; w.ShowDialog(); }),
                 (L("▣ Drivers Backup & Winget Apps", "▣ التعريفات وتحديث البرامج Winget"), () => ShowPage("drivers")),
                 (L("🔑 Windows & Office License / OEM Key", "🔑 التراخيص ومفتاح BIOS OEM"), () => ShowPage("license")),
-                (L("📄 Export Full System Report (PDF)", "📄 تصدير تقرير النظام الشامل (PDF)"), () => _ = ExportSystemPdfReportAsync()),
+                (L("📄 Export Full System Report (HTML)", "📄 تصدير تقرير النظام الشامل (HTML)"), () => _ = ExportSystemHtmlReportAsync()),
                 (L("☕ Toggle Coffee Awake", "☕ تبديل وضع منع النوم"), () => ToggleCoffeeAwake())
             };
 
@@ -498,7 +499,8 @@ namespace MouAlaCare
                 "cleanup"   => L("⌫ Smart Cleanup", "⌫ التنظيف الذكي"),
                 "smart"     => L("◍ Disk SMART Health", "◍ صحة الأقراص SMART"),
                 "tweaks"    => L("⚡ WinUtil Tweaks", "⚡ تحسينات WinUtil"),
-                "drivers"   => L("▣ Drivers & Apps", "▣ التعريفات والبرامج"),
+                "apps"      => L("📦 Apps & Winget", "📦 البرامج و Winget"),
+                "drivers"   => L("▣ Drivers (WHQL)", "▣ التعريفات"),
                 "license"   => L("🔑 License & Report", "🔑 التراخيص والتقارير"),
                 "settings"  => L("⚙ Settings", "⚙ الإعدادات"),
                 _ => key
@@ -540,7 +542,8 @@ namespace MouAlaCare
                 "cleanup"      => BuildCleanupPage(),
                 "smart"        => BuildSmartPage(),
                 "tweaks"       => BuildTweaksPage(),
-                "drivers"      => BuildDriversAppsPage(),
+                "apps"         => BuildAppsPage(),
+                "drivers"      => BuildDriversPage(),
                 "license"      => BuildLicensePage(),
                 _              => BuildSettingsPage()
             };

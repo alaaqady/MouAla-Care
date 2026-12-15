@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Microsoft.Win32;
 using MouAlaCare.Services;
 
@@ -28,6 +29,7 @@ namespace MouAlaCare
             public string Id { get; set; }
             public string Description { get; set; }
             public bool IsStarter { get; set; }
+            public bool IsTop15 { get; set; }
 
             public event PropertyChangedEventHandler PropertyChanged;
         }
@@ -45,28 +47,29 @@ namespace MouAlaCare
             SeedCatalog();
 
             Title = _ar ? $"🛒 كتالوج برامج Winget الشامل ({_allApps.Count} برنامج)" : $"🛒 Winget Curated App Catalog ({_allApps.Count} Apps)";
-            TitleTxt.Text = _ar ? $"🛒 كتالوج البرامج المصنّف — {_allApps.Count} برنامج (WinUtil Style)" : $"🛒 Winget Curated App Catalog — {_allApps.Count} Apps";
+            TitleTxt.Text = _ar ? $"🛒 كتالوج البرامج المصنّف في تبويبات — {_allApps.Count} برنامج" : $"🛒 Winget Categorized App Catalog — {_allApps.Count} Apps";
             SubTxt.Text = _ar
-                ? "برامج موثوقة ومقسمة في 10 تصنيفات مع شرح وظيفة كل برنامج — حدّد ما تحتاجه وثبّته بضغطة واحدة."
-                : "Trusted apps organized across 10 categories with clear descriptions — check what you need and install in 1 click.";
+                ? "كل مجموعة برامج في تبويب مستقل مع أفضل البرامج المجانية للصيانة والشبكات والإنتاجية — حدّد ما تحتاجه وثبّته بضغطة واحدة."
+                : "Dedicated tab per app group with curated free IT, maintenance, network & productivity apps — check what you need and install in 1 click.";
             FilterBox.ToolTip = _ar ? "ابحث بالاسم أو الـ ID أو التخصص..." : "Filter by name, ID, or description...";
 
             ColName.Header = _ar ? "اسم البرنامج" : "App Name";
             ColCat.Header = _ar ? "التصنيف" : "Category";
             ColDesc.Header = _ar ? "تخصص البرنامج وفائدته" : "What it does";
 
+            Top15Btn.Content = _ar ? "⭐ أهم 15 برنامج IT" : "⭐ Top 15 IT Picks";
             StarterBtn.Content = _ar ? "⚡ حزمة ما بعد الفورمات" : "⚡ Post-Format Essentials";
             ClearBtn.Content = _ar ? "☐ إلغاء التحديد" : "☐ Clear All";
             SaveJsonBtn.Content = _ar ? "💾 حفظ كملف JSON" : "💾 Export JSON";
 
-            BuildCategoryPills();
+            BuildCategoryTabs();
             ApplyFilter();
             UpdateSelectionCounter();
         }
 
         private string L(string en, string ar) => _ar ? ar : en;
 
-        private void Add(string catKey, string catEn, string catAr, string name, string id, string descEn, string descAr, bool starter = false)
+        private void Add(string catKey, string catEn, string catAr, string name, string id, string descEn, string descAr, bool starter = false, bool top15 = false)
         {
             var item = new CatalogApp
             {
@@ -75,7 +78,8 @@ namespace MouAlaCare
                 Name = name,
                 Id = id,
                 Description = _ar ? descAr : descEn,
-                IsStarter = starter
+                IsStarter = starter,
+                IsTop15 = top15
             };
             item.PropertyChanged += (s, e) => UpdateSelectionCounter();
             _allApps.Add(item);
@@ -83,181 +87,186 @@ namespace MouAlaCare
 
         private void SeedCatalog()
         {
-            // 1. Browsers (8)
-            Add("browsers", "🌐 Browsers", "🌐 المتصفحات", "Google Chrome", "Google.Chrome", "Fast, standard web browser by Google", "متصفح جوجل كروم السريع والأساسي", true);
-            Add("browsers", "🌐 Browsers", "🌐 المتصفحات", "Mozilla Firefox", "Mozilla.Firefox", "Privacy-focused open-source web browser", "متصفح فايرفوكس المفتوح المصدر", false);
-            Add("browsers", "🌐 Browsers", "🌐 المتصفحات", "Brave Browser", "Brave.Brave", "Chromium browser with built-in ad & tracker blocker", "متصفح بريف مانع للإعلانات والتتبع تلقائياً", false);
-            Add("browsers", "🌐 Browsers", "🌐 المتصفحات", "Microsoft Edge", "Microsoft.Edge", "Microsoft's Chromium-based browser", "متصفح مايكروسوفت إيدج الرسمي", false);
-            Add("browsers", "🌐 Browsers", "🌐 المتصفحات", "Opera Browser", "Opera.Opera", "Feature-rich browser with sidebar apps & VPN", "متصفح أوبرا بشريط جانبي وVPN مدمج", false);
-            Add("browsers", "🌐 Browsers", "🌐 المتصفحات", "Vivaldi", "Vivaldi.Vivaldi", "Highly customizable power-user web browser", "متصفح فيفالدي القابل للتخصيص الكامل", false);
-            Add("browsers", "🌐 Browsers", "🌐 المتصفحات", "LibreWolf", "LibreWolf.LibreWolf", "Hardened Firefox fork focused on maximum privacy", "نسخة فايرفوكس معدّلة لأقصى خصوصية وأمان", false);
-            Add("browsers", "🌐 Browsers", "🌐 المتصفحات", "Tor Browser", "TorProject.TorBrowser", "Anonymous browsing over the Tor network", "متصفح تور للتصفح المجهول عبر شبكة Tor", false);
+            // 1. Maintenance & Hardware Diagnostics (الصيانة وفحص الكمبيوتر)
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "7-Zip", "7zip.7zip", "Fast open-source archive extractor (.zip/.rar/.7z)", "أفضل وأخف برنامج ضغط وفك ضغط الملفات مجاناً", starter: true, top15: true);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "Microsoft PowerToys", "Microsoft.PowerToys", "Advanced Windows power tools (FancyZones, OCR, Color Picker)", "أدوات مايكروسوفت المتقدمة لويندوز (تقسيم الشاشة ونسخ النص من الصور)", starter: false, top15: true);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "Sysinternals Autoruns", "Microsoft.Sysinternals.Autoruns", "Complete startup, services & scheduled tasks controller", "التحكم الكامل في برامج بدء التشغيل والخدمات المخفية", starter: false, top15: true);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "Sysinternals Process Explorer", "Microsoft.Sysinternals.ProcessExplorer", "Advanced Task Manager showing DLLs, handles & VirusTotal", "تحليل العمليات والخدمات المتقدم من مايكروسوفت", starter: false, top15: true);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "Sysinternals Process Monitor", "Microsoft.Sysinternals.ProcessMonitor", "Real-time file system, registry & process activity monitor", "مراقبة نشاط النظام والملفات والريجستري لحظياً", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "Sysinternals TCPView", "Microsoft.Sysinternals.TCPView", "Live TCP/UDP network endpoints & process monitor", "مراقبة اتصالات الشبكة والبورتات المفتوحة لحظياً", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "Sysinternals RAMMap", "Microsoft.Sysinternals.RAMMap", "Detailed physical memory usage analyzer", "تحليل استخدام الرامات بالتفصيل من مايكروسوفت", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", "Detailed SSD/HDD SMART health & temperature monitor", "فحص صحة وعمر وحرارة الأقراص (SSD/HDD)", starter: false, top15: true);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "CrystalDiskMark", "CrystalDewWorld.CrystalDiskMark", "SSD/NVMe/HDD read & write speed benchmark", "قياس سرعة القراءة والكتابة لأقراص SSD و HDD", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "HWiNFO", "REALiX.HWiNFO", "Comprehensive hardware diagnostics & live sensor monitor", "مراقبة حرارة ومكونات وحساسات الجهاز بالكامل", starter: false, top15: true);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "CPU-Z", "CPUID.CPU-Z", "Displays CPU, RAM, motherboard & BIOS specs", "معلومات المعالج والرامات واللوحة الأم بدقة", starter: false, top15: true);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "GPU-Z", "TechPowerUp.GPU-Z", "Detailed graphics card specs, sensors & BIOS info", "معلومات وحساسات كارت الشاشة بالتفصيل", starter: false, top15: true);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "LibreHardwareMonitor", "LibreHardwareMonitor.LibreHardwareMonitor", "Open-source live hardware temperature, voltage & fan monitor", "مراقبة حساسات وحرارة الجهاز مفتوح المصدر", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "BleachBit", "BleachBit.BleachBit", "Open-source system & privacy junk cleaner", "تنظيف الملفات غير الضرورية ومخلفات الخصوصية مجاناً", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "WinDirStat", "WinDirStat.WinDirStat", "Open-source disk usage statistics & treemap viewer", "تحليل استهلاك مساحة التخزين بصرياً", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "WizTree", "AntibodySoftware.WizTree", "Ultra-fast disk space analyzer reading NTFS MFT", "أسرع أداة لتحليل مساحة القرص وإيجاد الملفات الضخمة", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "TreeSize Free", "JAMSoftware.TreeSize.Free", "Visualizes folder sizes to find what fills your disk", "يعرض أحجام المجلدات لمعرفة ما يستهلك مساحة الهارد", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "Bulk Crap Uninstaller", "Klocman.BulkCrapUninstaller", "Open-source batch uninstaller with leftover cleanup", "حذف عدة برامج دفعة واحدة مع تنظيف بقاياها", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "Revo Uninstaller", "RevoUninstaller.RevoUninstaller", "Deeply removes stubborn apps & leftover registry keys", "حذف البرامج المستعصية من جذورها مع مخلفاتها", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "HWMonitor", "CPUID.HWMonitor", "Simple voltage, fan speed & temperature monitor", "مراقبة درجات الحرارة والفولت وسرعة المراوح", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "Core Temp", "ALCPU.CoreTemp", "Lightweight per-core CPU temperature monitor", "برنامج خفيف جداً لمراقبة حرارة كل نواة في المعالج", starter: false, top15: false);
+            Add("maint", "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص", "FanControl", "Rem0o.FanControl", "Custom fan curve controller for quiet cooling", "التحكم المخصص في سرعة مراوح الجهاز والتبريد", starter: false, top15: false);
 
-            // 2. Office & PDF (10)
-            Add("office", "📄 Office & PDF", "📄 الأوفيس والـ PDF", "Adobe Acrobat Reader", "Adobe.Acrobat.Reader.64-bit", "Official PDF viewer & signer (64-bit)", "قارئ ملفات PDF الرسمي من أدوبي", true);
-            Add("office", "📄 Office & PDF", "📄 الأوفيس والـ PDF", "Foxit PDF Reader", "Foxit.FoxitReader", "Lightweight & fast PDF reader/annotator", "قارئ PDF خفيف وسريع للتعليق والطباعة", false);
-            Add("office", "📄 Office & PDF", "📄 الأوفيس والـ PDF", "SumatraPDF", "SumatraPDF.SumatraPDF", "Ultra-fast minimal PDF, ePub & comic reader", "أسرع وأخف قارئ PDF وكتب إلكترونية على ويندوز", false);
-            Add("office", "📄 Office & PDF", "📄 الأوفيس والـ PDF", "PDF24 Creator", "geeksoftwareGmbH.PDF24Creator", "Merge, split, compress & convert PDF files offline", "دمج وتقسيم وضغط وتحويل ملفات PDF مجاناً بدون إنترنت", true);
-            Add("office", "📄 Office & PDF", "📄 الأوفيس والـ PDF", "PDFgear", "PDFgear.PDFgear", "Free full-featured PDF editor & converter", "محرر ومحوّل PDF مجاني ومتكامل", false);
-            Add("office", "📄 Office & PDF", "📄 الأوفيس والـ PDF", "LibreOffice", "TheDocumentFoundation.LibreOffice", "Free full Office suite (Writer, Calc, Impress)", "بديل أوفيس مجاني كامل (وورد، إكسل، باوربوينت)", false);
-            Add("office", "📄 Office & PDF", "📄 الأوفيس والـ PDF", "ONLYOFFICE Desktop", "ONLYOFFICE.DesktopEditors", "Modern free Office suite with high DOCX/XLSX compatibility", "بديل أوفيس حديث عالي التوافق مع ملفات مايكروسوفت", false);
-            Add("office", "📄 Office & PDF", "📄 الأوفيس والـ PDF", "Notepad++", "Notepad++.Notepad++", "Fast text & code editor with syntax highlight", "محرر نصوص وأكواد سريع وخفيف جداً", true);
-            Add("office", "📄 Office & PDF", "📄 الأوفيس والـ PDF", "Obsidian", "Obsidian.Obsidian", "Local Markdown knowledge base & note taking", "تطبيق تدوين ملاحظات وإدارة معرفة بملفات Markdown", false);
-            Add("office", "📄 Office & PDF", "📄 الأوفيس والـ PDF", "Notion", "Notion.Notion", "All-in-one workspace for notes, docs & tasks", "مساحة عمل شاملة للملاحظات والمهام والمشاريع", false);
+            // 2. Network, Security & IT Support (الشبكات والأمن والدعم الفني)
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Wireshark", "WiresharkFoundation.Wireshark", "Network packet analyzer & protocol troubleshooter", "تحليل حزم الشبكة واكتشاف أعطال الاتصال المتقدمة", starter: false, top15: true);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Nmap", "Insecure.Nmap", "Network discovery & port security scanner", "فحص الشبكات والمنافذ والأجهزة المتصلة", starter: false, top15: true);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "PuTTY", "PuTTY.PuTTY", "SSH, Telnet & Serial console client for switches/servers", "أداة الاتصال بالسيرفرات والسويتشات عبر SSH و Telnet", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "WinSCP", "WinSCP.WinSCP", "Free SFTP/FTP file transfer client for servers", "نقل الملفات من وإلى السيرفرات عبر SFTP/FTP", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "WireGuard", "WireGuard.WireGuard", "Fast, modern open-source VPN client", "عميل WireGuard VPN السريع والمفتوح المصدر", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Tailscale", "Tailscale.Tailscale", "Zero-config Mesh VPN built on WireGuard", "ربط الأجهزة والسيرفرات عن بُعد بشبكة خاصة آمنة", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "ZeroTier", "ZeroTier.ZeroTierOne", "Virtual LAN & global P2P encrypted network", "إنشاء شبكة افتراضية آمنة لربط الأجهزة عن بُعد", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "simplewall", "Henry++.simplewall", "Lightweight Windows Filtering Platform firewall manager", "التحكم الدقيق في اتصالات التطبيقات بالإنترنت", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "VeraCrypt", "IDRIX.VeraCrypt", "Open-source disk & encrypted container tool", "تشفير الأقراص والملفات الحساسة بأعلى حماية", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "RustDesk", "RustDesk.RustDesk", "Open-source free remote desktop alternative", "بديل مجاني ومفتوح المصدر للتحكم عن بُعد", starter: false, top15: true);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "OpenVPN Connect", "OpenVPNTechnologies.OpenVPNConnect", "Official OpenVPN client for VPN profiles", "عميل OpenVPN الرسمي للاتصالات المشفرة", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Cloudflare WARP", "Cloudflare.Warp", "Fast encrypted DNS & tunnel by Cloudflare (1.1.1.1)", "تشفير وتسريع اتصال الإنترنت عبر Cloudflare WARP", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Proton VPN", "Proton.ProtonVPN", "Privacy-focused VPN with free tier", "خدمة VPN آمنة تركز على الخصوصية", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Advanced IP Scanner", "Famatech.AdvancedIPScanner", "Scans local LAN for IPs, MACs & shared folders", "فاحص الشبكة المحلية لاكتشاف الأجهزة والـ IP والـ MAC", starter: true, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Angry IP Scanner", "angryziber.AngryIPScanner", "Fast open-source IP & port scanner", "فاحص سريع لعناوين IP والبورتات المفتوحة في الشبكة", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "mRemoteNG", "mRemoteNG.mRemoteNG", "Multi-protocol remote connections manager (RDP/SSH/VNC)", "مدير جلسات متعدد لإدارة السيرفرات (RDP و SSH و VNC)", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "FileZilla Client", "TimKosse.FileZilla.Client", "Popular open-source FTP/FTPS/SFTP client", "أشهر برنامج مجاني لنقل الملفات عبر FTP/SFTP", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Bitwarden", "Bitwarden.Bitwarden", "Open-source cross-platform password manager", "مدير كلمات مرور مفتوح المصدر ومشفر", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "KeePass", "DominikReichl.KeePass", "Classic open-source local password manager", "إدارة كلمات المرور محلياً بتشفير قوي (KeePass)", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "KeePassXC", "KeePassXCTeam.KeePassXC", "Modern offline encrypted password vault", "خزنة كلمات مرور محلية حديثة بدون إنترنت", starter: false, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "AnyDesk", "AnyDeskSoftwareGmbH.AnyDesk", "Fast remote desktop tool (free for personal use)", "التحكم عن بُعد السريع (مجاني للاستخدام الشخصي)", starter: true, top15: false);
+            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "TeamViewer", "TeamViewer.TeamViewer", "Remote support & screen sharing (free for personal use)", "الدعم الفني عن بُعد (مجاني للاستخدام الشخصي)", starter: false, top15: false);
 
-            // 3. System & Files (15)
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "7-Zip", "7zip.7zip", "Fast open-source archive extractor (.zip/.rar/.7z)", "أفضل وأخف برنامج فك وضغط الملفات مجاناً", true);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "WinRAR", "RARLab.WinRAR", "Popular archive manager for RAR and ZIP", "برنامج ضغط وفك الضغط الشهير WinRAR", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "PeaZip", "Giorgiotani.Peazip", "Modern open-source archive manager (200+ formats)", "أداة حديثة ومفتوحة المصدر لفك أكثر من 200 صيغة مضغوطة", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "Everything Search", "voidtools.Everything", "Instant filename search across entire PC", "بحث فوري عن أي ملف في الجهاز خلال أجزاء من الثانية", true);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "Microsoft PowerToys", "Microsoft.PowerToys", "Windows power tools (FancyZones, OCR, Color Picker)", "حزمة أدوات مايكروسوفت المتقدمة (نسخ النص من الصور وتقسيم الشاشة)", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "TreeSize Free", "JAMSoftware.TreeSize.Free", "Visualizes folder sizes to find what fills your disk", "يعرض أحجام المجلدات لمعرفة ما يستهلك مساحة الهارد", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "WizTree", "AntibodySoftware.WizTree", "Ultra-fast disk space analyzer reading NTFS MFT", "أسرع أداة لتحليل مساحة القرص وإيجاد الملفات الضخمة", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "Revo Uninstaller", "RevoUninstaller.RevoUninstaller", "Deeply removes stubborn apps & leftover registry keys", "حذف البرامج المستعصية من جذورها مع مخلفاتها", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "Bulk Crap Uninstaller", "Klocman.BulkCrapUninstaller", "Batch uninstall multiple programs cleanly at once", "حذف عدة برامج دفعة واحدة مع تنظيف بقاياها", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "Rufus", "Rufus.Rufus", "Create bootable Windows/Linux USB flash drives", "حرق نسخ الويندوز على فلاشة USB بسهولة", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "Ventoy", "Ventoy.Ventoy", "Multi-boot USB creator (just copy ISO files)", "عمل فلاشة إقلاع متعددة الأنظمة بنسخ ملفات ISO مباشرة", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "TeraCopy", "CodeSector.TeraCopy", "Fast, resumable file copy with checksum verify", "نسخ الملفات الضخمة بسرعة مع إمكانية الإيقاف المؤقت والتحقق", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "LocalSend", "LocalSend.LocalSend", "AirDrop-like offline file sharing over local Wi-Fi/LAN", "مشاركة الملفات بين الكمبيوتر والموبايل على نفس الشبكة بدون إنترنت", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "Sysinternals Process Explorer", "Microsoft.Sysinternals.ProcessExplorer", "Advanced Task Manager showing DLLs, handles & VirusTotal", "مدير مهام متقدم من مايكروسوفت يكشف الملفات والعمليات المخفية", false);
-            Add("utils", "🛠 System & Files", "🛠 النظام والملفات", "Sysinternals Autoruns", "Microsoft.Sysinternals.Autoruns", "Complete startup, services & scheduled tasks inspector", "أقوى أداة لفحص وإيقاف كل ما يعمل مع بدء تشغيل ويندوز", false);
+            // 3. Files & Backup (إدارة الملفات والنسخ الاحتياطي)
+            Add("files", "📁 Files & Backup", "📁 الملفات والنسخ", "Everything Search", "voidtools.Everything", "Instant filename search across entire PC", "بحث فائق السرعة عن أي ملف في الجهاز خلال أجزاء من الثانية", starter: true, top15: true);
+            Add("files", "📁 Files & Backup", "📁 الملفات والنسخ", "FreeFileSync", "FreeFileSync.FreeFileSync", "Open-source folder comparison & file synchronization", "مزامنة الملفات والمجلدات والنسخ الاحتياطي مجاناً", starter: false, top15: false);
+            Add("files", "📁 Files & Backup", "📁 الملفات والنسخ", "SyncBackFree", "2BrightSparks.SyncBackFree", "Free scheduled backup & folder sync utility", "أداة مجانية موثوقة للنسخ الاحتياطي والمزامنة", starter: false, top15: false);
+            Add("files", "📁 Files & Backup", "📁 الملفات والنسخ", "Ventoy", "Ventoy.Ventoy", "Multi-boot USB creator (just copy ISO files)", "فلاشات إقلاع متعددة الأنظمة بنسخ ملفات ISO مباشرة", starter: false, top15: true);
+            Add("files", "📁 Files & Backup", "📁 الملفات والنسخ", "Rufus", "Rufus.Rufus", "Create bootable Windows/Linux USB flash drives", "إنشاء فلاشات إقلاع ويندوز ولينكس بسهولة", starter: false, top15: true);
+            Add("files", "📁 Files & Backup", "📁 الملفات والنسخ", "WinMerge", "WinMerge.WinMerge", "Visual file & folder diff / merge tool", "مقارنة الفروقات بين الملفات والمجلدات بدقة", starter: false, top15: false);
+            Add("files", "📁 Files & Backup", "📁 الملفات والنسخ", "Syncthing", "Syncthing.Syncthing", "Continuous decentralized P2P file synchronization", "مزامنة الملفات بين الأجهزة مباشرة بدون سحابة", starter: false, top15: false);
+            Add("files", "📁 Files & Backup", "📁 الملفات والنسخ", "LocalSend", "LocalSend.LocalSend", "AirDrop-like offline file sharing over local Wi-Fi/LAN", "نقل الملفات بين الأجهزة بدون إنترنت على نفس الشبكة", starter: false, top15: false);
+            Add("files", "📁 Files & Backup", "📁 الملفات والنسخ", "PeaZip", "Giorgiotani.Peazip", "Open-source archive manager supporting 200+ formats", "أداة مفتوحة المصدر لفك أكثر من 200 صيغة مضغوطة", starter: false, top15: false);
+            Add("files", "📁 Files & Backup", "📁 الملفات والنسخ", "TeraCopy", "CodeSector.TeraCopy", "Fast, resumable file copy with checksum verify", "نسخ الملفات الضخمة بسرعة مع الإيقاف المؤقت والتحقق", starter: false, top15: false);
 
-            // 4. Hardware & Diagnostics (9)
-            Add("hardware", "📊 Hardware", "📊 الهاردوير والفحص", "CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", "Detailed SSD/HDD SMART health & temperature monitor", "فحص تفصيلي لصحة وعمر وحرارة الأقراص", false);
-            Add("hardware", "📊 Hardware", "📊 الهاردوير والفحص", "CrystalDiskMark", "CrystalDewWorld.CrystalDiskMark", "SSD/NVMe/HDD read & write speed benchmark", "اختبار سرعة القراءة والكتابة للهارد والـ SSD", false);
-            Add("hardware", "📊 Hardware", "📊 الهاردوير والفحص", "CPU-Z", "CPUID.CPU-Z", "Displays CPU, RAM, motherboard & BIOS specs", "يعرض مواصفات المعالج والرام واللوحة الأم بدقة", false);
-            Add("hardware", "📊 Hardware", "📊 الهاردوير والفحص", "GPU-Z", "TechPowerUp.GPU-Z", "Detailed graphics card specs, sensors & BIOS info", "يعرض مواصفات وحساسات كرت الشاشة بالتفصيل", false);
-            Add("hardware", "📊 Hardware", "📊 الهاردوير والفحص", "HWiNFO", "REALiX.HWiNFO", "Comprehensive hardware diagnostics & live sensor monitor", "أشمل أداة لقراءة كل حساسات ومواصفات الهاردوير", false);
-            Add("hardware", "📊 Hardware", "📊 الهاردوير والفحص", "HWMonitor", "CPUID.HWMonitor", "Simple voltage, fan speed & temperature monitor", "مراقبة درجات الحرارة والفولت وسرعة المراوح", false);
-            Add("hardware", "📊 Hardware", "📊 الهاردوير والفحص", "Speccy", "Piriform.Speccy", "Clean overview of PC hardware specifications", "ملخص مبسط وواضح لمواصفات الجهاز بالكامل", false);
-            Add("hardware", "📊 Hardware", "📊 الهاردوير والفحص", "Core Temp", "ALCPU.CoreTemp", "Lightweight per-core CPU temperature monitor", "برنامج خفيف جداً لمراقبة حرارة كل نواة في المعالج", false);
-            Add("hardware", "📊 Hardware", "📊 الهاردوير والفحص", "FanControl", "Rem0o.FanControl", "Custom fan curve controller for quiet cooling", "التحكم المخصص في سرعة مراوح الجهاز والتبريد", false);
+            // 4. Office & Productivity (البرامج المكتبية والإنتاجية)
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "LibreOffice", "TheDocumentFoundation.LibreOffice", "Free full Office suite (Writer, Calc, Impress)", "بديل مجاني كامل لـ Microsoft Office", starter: false, top15: false);
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "ONLYOFFICE Desktop", "ONLYOFFICE.DesktopEditors", "Modern free Office suite with high DOCX/XLSX compatibility", "بديل أوفيس حديث عالي التوافق مع ملفات مايكروسوفت", starter: false, top15: false);
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "SumatraPDF", "SumatraPDF.SumatraPDF", "Ultra-fast minimal PDF, ePub & comic reader", "قارئ PDF سريع وخفيف جداً على ويندوز", starter: false, top15: false);
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "PDF24 Creator", "geeksoftwareGmbH.PDF24Creator", "Create, merge, split, compress & convert PDF offline", "إنشاء وتعديل ودمج وضغط وتحويل ملفات PDF مجاناً", starter: true, top15: false);
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "PDFgear", "PDFgear.PDFgear", "Free full-featured PDF editor & converter", "محرر ومحوّل PDF مجاني ومتكامل", starter: false, top15: false);
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "Adobe Acrobat Reader", "Adobe.Acrobat.Reader.64-bit", "Official PDF viewer & signer (64-bit)", "قارئ ملفات PDF الرسمي من أدوبي", starter: true, top15: false);
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "ShareX", "ShareX.ShareX", "Open-source screenshot, screen recorder & annotation tool", "تصوير الشاشة فيديو وصور مع أدوات تعديل متقدمة", starter: false, top15: true);
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "Greenshot", "Greenshot.Greenshot", "Lightweight screenshot & quick annotation tool", "أداة خفيفة لتصوير الشاشة والكتابة عليها للتقارير", starter: false, top15: false);
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "Notepad++", "Notepad++.Notepad++", "Fast open-source text & code editor", "محرر نصوص وأكواد سريع وخفيف جداً", starter: true, top15: false);
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "Obsidian", "Obsidian.Obsidian", "Local Markdown knowledge base & note taking", "تنظيم الملاحظات والمعرفة بملفات Markdown", starter: false, top15: false);
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "Zotero", "DigitalScholar.Zotero", "Free open-source research & reference manager", "إدارة المراجع والأبحاث العلمية مجاناً", starter: false, top15: false);
+            Add("office", "📄 Office & Productivity", "📄 المكتبية والإنتاجية", "Notion", "Notion.Notion", "All-in-one workspace for notes, docs & tasks", "مساحة عمل شاملة للملاحظات والمهام والمشاريع", starter: false, top15: false);
 
-            // 5. IT & Network (15)
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "AnyDesk", "AnyDeskSoftwareGmbH.AnyDesk", "Fast remote desktop support tool", "برنامج التحكم عن بُعد السريع للدعم الفني", true);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "RustDesk", "RustDesk.RustDesk", "Open-source remote desktop alternative to TeamViewer", "بديل مفتوح المصدر ومجاني للتحكم عن بُعد", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "TeamViewer", "TeamViewer.TeamViewer", "Enterprise remote support & screen sharing", "برنامج الدعم الفني عن بُعد الشهير", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "Advanced IP Scanner", "Famatech.AdvancedIPScanner", "Scans local LAN for IPs, MACs & shared folders", "فاحص الشبكة المحلية لاكتشاف الأجهزة والـ IP والـ MAC", true);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "Angry IP Scanner", "angryziber.AngryIPScanner", "Fast cross-platform IP & port scanner", "فاحص سريع لعناوين IP والبورتات المفتوحة في الشبكة", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "PuTTY", "PuTTY.PuTTY", "SSH, Telnet & Serial console client for switches/servers", "أداة الاتصال بالسيرفرات والسويتشات عبر SSH و Serial", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "MobaXterm", "Mobatek.MobaXterm", "All-in-one SSH, RDP, SFTP & network toolbox", "صندوق أدوات شامل للـ SSH و RDP و SFTP للمهندسين", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "mRemoteNG", "mRemoteNG.mRemoteNG", "Multi-protocol remote connections manager (RDP/SSH/VNC)", "مدير جلسات متعدد لإدارة السيرفرات (RDP و SSH و VNC)", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "WinSCP", "WinSCP.WinSCP", "SFTP/FTP file transfer client for servers", "نقل الملفات من وإلى السيرفرات عبر SFTP/FTP", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "FileZilla Client", "TimKosse.FileZilla.Client", "Popular open-source FTP/FTPS/SFTP client", "أشهر برنامج مجاني لنقل الملفات عبر FTP/SFTP", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "Wireshark", "WiresharkFoundation.Wireshark", "Network packet analyzer & protocol troubleshooter", "تحليل حزم الشبكة واكتشاف أعطال الاتصال المتقدمة", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "Nmap", "Insecure.Nmap", "Network discovery & security auditing scanner", "أداة فحص الشبكات والبورتات والخدمات المتقدمة", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "Tailscale", "Tailscale.Tailscale", "Zero-config Mesh VPN built on WireGuard", "شبكة VPN خاصة وسهلة لربط أجهزتك وسيرفراتك بأمان", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "OpenVPN Connect", "OpenVPNTechnologies.OpenVPNConnect", "Official OpenVPN client for corporate VPNs", "عميل OpenVPN الرسمي للاتصال بشبكات الشركات", false);
-            Add("itnet", "🌐 IT & Network", "🌐 الدعم والشبكات", "Cloudflare WARP", "Cloudflare.Warp", "Fast encrypted DNS & tunnel by Cloudflare (1.1.1.1)", "تشفير وتسريع اتصال الإنترنت عبر Cloudflare WARP", false);
+            // 5. Media & Design (الوسائط والتصميم)
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "VLC Media Player", "VideoLAN.VLC", "Plays almost any video/audio format without codecs", "مشغل الفيديو والصوت الشامل لكل الصيغ", starter: true, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "OBS Studio", "OBSProject.OBSStudio", "Free open-source screen recording & live streaming", "تسجيل الشاشة والبث المباشر مجاناً", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "Audacity", "Audacity.Audacity", "Free multi-track audio recorder & editor", "تحرير وتسجيل وتنقية الصوتيات مجاناً", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "GIMP", "GIMP.GIMP", "Free open-source Photoshop alternative", "تحرير الصور الاحترافي المجاني (بديل فوتوشوب)", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "Inkscape", "Inkscape.Inkscape", "Free vector graphics & SVG editor", "التصميم المتجهي والشعارات (بديل إليستريتور)", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "Krita", "KDE.Krita", "Free open-source digital painting & illustration studio", "الرسم الرقمي والتلوين الاحترافي مجاناً", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "Blender", "BlenderFoundation.Blender", "Free open-source 3D modeling, animation & rendering", "التصميم والنمذجة ثلاثية الأبعاد (3D)", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "HandBrake", "HandBrake.HandBrake", "Open-source video transcoder & compressor", "تحويل وضغط الفيديوهات بجودة عالية", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "Kdenlive", "KDE.Kdenlive", "Free open-source multi-track video editor", "مونتاج الفيديو الاحترافي المجاني", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "ImageGlass", "DuongDieuPhap.ImageGlass", "Modern, lightweight open-source image viewer", "عارض صور حديث وسريع وخفيف", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "IrfanView", "IrfanSkiljan.IrfanView", "Ultra-fast image viewer & batch converter", "عارض صور فائق السرعة مع تحويل الصيغ", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "Paint.NET", "dotPDN.PaintDotNet", "Fast, intuitive image editor for Windows", "محرر صور خفيف وقوي بديل للرسام", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "MPC-HC", "clsid2.mpc-hc", "Lightweight classic video player with low CPU usage", "مشغل فيديو كلاسيكي خفيف جداً", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "K-Lite Codec Pack", "CodecGuide.KLiteCodecPack.Standard", "Essential video/audio codecs + MPC-HC player", "حزمة الكوديكس الكاملة لتشغيل كل صيغ الفيديو", starter: false, top15: false);
+            Add("media", "🎬 Media & Design", "🎬 الوسائط والتصميم", "Free Download Manager", "SoftDeluxe.FreeDownloadManager", "Free download & torrent accelerator", "مدير تحميل مجاني وسريع بديل لـ IDM", starter: false, top15: false);
 
-            // 6. Media, Graphics & Downloads (16)
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "VLC Media Player", "VideoLAN.VLC", "Plays almost any video/audio format without codecs", "مشغل الفيديو والصوت الشامل لكل الصيغ", true);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "K-Lite Codec Pack", "CodecGuide.KLiteCodecPack.Standard", "Essential video/audio codecs + MPC-HC player", "حزمة الكوديكس الكاملة لتشغيل كل صيغ الفيديو", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "MPC-HC", "clsid2.mpc-hc", "Lightweight classic video player with low CPU usage", "مشغل فيديو كلاسيكي خفيف جداً على الأجهزة", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "Spotify", "Spotify.Spotify", "Music & podcast streaming desktop app", "تطبيق سبوتيفاي للموسيقى والبودكاست", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "OBS Studio", "OBSProject.OBSStudio", "Free screen recording & live streaming studio", "أفضل برنامج مجاني لتسجيل الشاشة والبث المباشر", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "ShareX", "ShareX.ShareX", "Advanced screenshot, screen recorder & annotation tool", "تصوير الشاشة فيديو وصور مع التعديل عليها", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "Greenshot", "Greenshot.Greenshot", "Lightweight screenshot & quick annotation tool", "أداة خفيفة لتصوير الشاشة والكتابة عليها للتقارير", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "Lightshot", "Skillbrains.Lightshot", "Fast region screenshot & quick sharing", "أسرع أداة لأخذ لقطات شاشة وتحديدها بسهولة", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "IrfanView", "IrfanSkiljan.IrfanView", "Ultra-fast image viewer & batch converter", "عارض صور فائق السرعة مع تحويل الصيغ", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "Paint.NET", "dotPDN.PaintDotNet", "Fast, intuitive image & photo editor for Windows", "محرر صور خفيف وقوي بديل لبرنامج الرسام", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "GIMP", "GIMP.GIMP", "Free open-source Photoshop alternative", "بديل فوتوشوب المجاني والمفتوح المصدر", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "Inkscape", "Inkscape.Inkscape", "Free vector graphics & SVG editor (Illustrator alt)", "تصميم الرسوم المتجهة والشعارات (بديل إليستريتور)", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "Audacity", "Audacity.Audacity", "Free multi-track audio recorder & editor", "تسجيل وتعديل وتنقية الصوتيات مجاناً", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "HandBrake", "HandBrake.HandBrake", "Open-source video transcoder & compressor", "ضغط وتحويل صيغ الفيديوهات بجودة عالية", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "Internet Download Manager", "Tonec.InternetDownloadManager", "Accelerated download manager (IDM)", "برنامج تسريع التحميل الشهير IDM", false);
-            Add("media", "🎬 Media & Design", "🎬 الميديا والتصميم", "Free Download Manager", "SoftDeluxe.FreeDownloadManager", "Free download & torrent accelerator", "مدير تحميل مجاني وسريع بديل لـ IDM", false);
+            // 6. Developer Tools & Runtimes (أدوات المطورين وحزم التشغيل)
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "Visual Studio Code", "Microsoft.VisualStudioCode", "Popular lightweight code & script editor", "محرر الأكواد الأشهر للتطوير والبرمجة", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "VSCodium", "VSCodium.VSCodium", "Community open-source build of VS Code without telemetry", "محرر أكواد مفتوح المصدر بديل VS Code بدون تتبع", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "Git", "Git.Git", "Version control system & Git Bash", "إدارة إصدارات المشاريع البرمجية", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "GitHub Desktop", "GitHub.GitHubDesktop", "Visual Git & GitHub desktop client", "واجهة رسومية سهلة لإدارة مشاريع GitHub", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "Python 3.12", "Python.Python.3.12", "Python programming language & pip", "لغة برمجة بايثون للأتمتة والسكربتات", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "Thonny", "AivarAnnamaa.Thonny", "Beginner-friendly Python IDE with built-in debugger", "بيئة تطوير بسيطة ومجانية للغة Python", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "Node.js LTS", "OpenJS.NodeJS.LTS", "JavaScript runtime & npm package manager", "بيئة تشغيل Node.js المستقرة للمطورين", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "DBeaver Community", "DBeaver.DBeaver", "Universal database manager (SQL, MySQL, Postgres, SQLite)", "إدارة قواعد البيانات المختلفة من مكان واحد", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "VirtualBox", "Oracle.VirtualBox", "Free open-source virtualization for running VMs", "تشغيل الأنظمة الافتراضية على ويندوز مجاناً", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "Windows Terminal", "Microsoft.WindowsTerminal", "Modern tabbed terminal for PowerShell, CMD & WSL", "الطرفية الحديثة من مايكروسوفت بتبويبات متعددة", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "PowerShell 7", "Microsoft.PowerShell", "Modern cross-platform PowerShell 7", "إصدار PowerShell 7 الحديث والأسرع", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "VC++ 2015-2022 (x64)", "Microsoft.VCRedist.2015+.x64", "Required C++ runtime for most Windows apps & games", "حزمة C++ الأساسية لتشغيل معظم البرامج بدون أخطاء DLL", starter: true, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "VC++ 2015-2022 (x86)", "Microsoft.VCRedist.2015+.x86", "32-bit C++ runtime for legacy Windows software", "حزمة C++ 32-بت للبرامج القديمة", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", ".NET 10 Desktop Runtime", "Microsoft.DotNet.DesktopRuntime.10", "Runtime for modern WPF & WinForms .NET 10 apps", "بيئة تشغيل برامج .NET 10 الحديثة", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", ".NET 10 SDK", "Microsoft.DotNet.SDK.10", "Full .NET 10 SDK for building C# / WPF projects", "حزمة تطوير .NET 10 لبناء مشاريع C# و WPF", starter: false, top15: false);
+            Add("dev", "⚙ Dev & Runtimes", "⚙ المطورين والتشغيل", "Java Runtime (JRE)", "Oracle.JavaRuntimeEnvironment", "Java runtime required for legacy web/enterprise apps", "بيئة تشغيل جافا للبرامج والأنظمة المؤسسية", starter: false, top15: false);
 
-            // 7. Communication & Cloud (10)
-            Add("comms", "💬 Comms & Cloud", "💬 التواصل والسحابة", "Zoom Workplace", "Zoom.Zoom", "Video meetings & screen sharing client", "برنامج الاجتماعات المرئية زووم", false);
-            Add("comms", "💬 Comms & Cloud", "💬 التواصل والسحابة", "Microsoft Teams", "Microsoft.Teams", "Work chat, calls & Microsoft 365 meetings", "تطبيق مايكروسوفت تيمز لاجتماعات العمل", false);
-            Add("comms", "💬 Comms & Cloud", "💬 التواصل والسحابة", "Telegram Desktop", "Telegram.TelegramDesktop", "Fast cloud messaging & file transfer", "تطبيق تيليجرام للكمبيوتر", false);
-            Add("comms", "💬 Comms & Cloud", "💬 التواصل والسحابة", "WhatsApp", "9NKSQGP7F2NH", "Official WhatsApp Desktop app (Microsoft Store)", "تطبيق واتساب الرسمي للكمبيوتر", false);
-            Add("comms", "💬 Comms & Cloud", "💬 التواصل والسحابة", "Discord", "Discord.Discord", "Voice, video & text chat for communities", "تطبيق ديسكورد للمحادثات الصوتية والكتابية", false);
-            Add("comms", "💬 Comms & Cloud", "💬 التواصل والسحابة", "Slack", "SlackTechnologies.Slack", "Team messaging & workplace collaboration", "تطبيق سلاك لتواصل فرق العمل والشركات", false);
-            Add("comms", "💬 Comms & Cloud", "💬 التواصل والسحابة", "Mozilla Thunderbird", "Mozilla.Thunderbird", "Free desktop email, calendar & contacts client", "عميل بريد إلكتروني مجاني وقوي بديل لـ Outlook", false);
-            Add("comms", "💬 Comms & Cloud", "💬 التواصل والسحابة", "Google Drive", "Google.GoogleDrive", "Sync & mount Google Drive as a local disk", "مزامنة ملفات جوجل درايف مباشرة على الجهاز", false);
-            Add("comms", "💬 Comms & Cloud", "💬 التواصل والسحابة", "Dropbox", "Dropbox.Dropbox", "Cloud file sync & team sharing", "مزامنة وحفظ الملفات السحابية Dropbox", false);
-            Add("comms", "💬 Comms & Cloud", "💬 التواصل والسحابة", "qBittorrent", "qBittorrent.qBittorrent", "Clean, ad-free open-source BitTorrent client", "أفضل برنامج تورنت مجاني بدون إعلانات", false);
+            // 7. Browsers & Communication (المتصفحات والتواصل)
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "Google Chrome", "Google.Chrome", "Fast, standard web browser by Google", "متصفح جوجل كروم السريع والأساسي", starter: true, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "Mozilla Firefox", "Mozilla.Firefox", "Privacy-focused open-source web browser", "متصفح فايرفوكس المفتوح المصدر", starter: false, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "Brave Browser", "Brave.Brave", "Chromium browser with built-in ad & tracker blocker", "متصفح بريف مانع للإعلانات والتتبع تلقائياً", starter: false, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "Microsoft Edge", "Microsoft.Edge", "Microsoft's Chromium-based browser", "متصفح مايكروسوفت إيدج الرسمي", starter: false, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "LibreWolf", "LibreWolf.LibreWolf", "Hardened Firefox fork focused on maximum privacy", "نسخة فايرفوكس معدّلة لأقصى خصوصية وأمان", starter: false, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "Tor Browser", "TorProject.TorBrowser", "Anonymous browsing over the Tor network", "متصفح تور للتصفح المجهول عبر شبكة Tor", starter: false, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "Zoom Workplace", "Zoom.Zoom", "Video meetings & screen sharing client", "برنامج الاجتماعات المرئية زووم", starter: false, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "Microsoft Teams", "Microsoft.Teams", "Work chat, calls & Microsoft 365 meetings", "تطبيق مايكروسوفت تيمز لاجتماعات العمل", starter: false, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "Telegram Desktop", "Telegram.TelegramDesktop", "Fast cloud messaging & file transfer", "تطبيق تيليجرام للكمبيوتر", starter: false, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "WhatsApp", "9NKSQGP7F2NH", "Official WhatsApp Desktop app (Microsoft Store)", "تطبيق واتساب الرسمي للكمبيوتر", starter: false, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "Discord", "Discord.Discord", "Voice, video & text chat for communities", "تطبيق ديسكورد للمحادثات الصوتية والكتابية", starter: false, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "Mozilla Thunderbird", "Mozilla.Thunderbird", "Free desktop email, calendar & contacts client", "عميل بريد إلكتروني مجاني وقوي بديل لـ Outlook", starter: false, top15: false);
+            Add("web", "💬 Browsers & Comms", "💬 المتصفحات والتواصل", "qBittorrent", "qBittorrent.qBittorrent", "Clean, ad-free open-source BitTorrent client", "أفضل برنامج تورنت مجاني بدون إعلانات", starter: false, top15: false);
 
-            // 8. Security & Privacy (6)
-            Add("security", "🔒 Security", "🔒 الأمان والخصوصية", "Bitwarden", "Bitwarden.Bitwarden", "Open-source cross-platform password manager", "مدير كلمات مرور مفتوح المصدر ومشفر", false);
-            Add("security", "🔒 Security", "🔒 الأمان والخصوصية", "KeePassXC", "KeePassXCTeam.KeePassXC", "Offline encrypted password vault", "خزنة كلمات مرور محلية مشفرة بدون إنترنت", false);
-            Add("security", "🔒 Security", "🔒 الأمان والخصوصية", "Malwarebytes", "Malwarebytes.Malwarebytes", "On-demand malware & adware removal scanner", "فاحص قوي لإزالة البرمجيات الخبيثة والإعلانية", false);
-            Add("security", "🔒 Security", "🔒 الأمان والخصوصية", "Proton VPN", "Proton.ProtonVPN", "Privacy-focused VPN with free tier", "خدمة VPN آمنة تركز على الخصوصية", false);
-            Add("security", "🔒 Security", "🔒 الأمان والخصوصية", "VeraCrypt", "IDRIX.VeraCrypt", "Disk & container encryption tool", "تشفير الأقراص والملفات الحساسة بأعلى حماية", false);
-            Add("security", "🔒 Security", "🔒 الأمان والخصوصية", "BleachBit", "BleachBit.BleachBit", "Open-source system & privacy cleaner", "تنظيف مخلفات النظام والخصوصية مفتوح المصدر", false);
-
-            // 9. Gaming (6)
-            Add("gaming", "🎮 Gaming", "🎮 الألعاب", "Steam", "Valve.Steam", "Largest PC gaming platform & store", "منصة الألعاب الأشهر ستيم", false);
-            Add("gaming", "🎮 Gaming", "🎮 الألعاب", "Epic Games Launcher", "EpicGames.EpicGamesLauncher", "Epic Games store & weekly free games", "متجر إيبك جيمز للألعاب", false);
-            Add("gaming", "🎮 Gaming", "🎮 الألعاب", "EA App", "ElectronicArts.EADesktop", "Electronic Arts desktop gaming launcher", "مشغّل ألعاب شركة EA الرسمي", false);
-            Add("gaming", "🎮 Gaming", "🎮 الألعاب", "Ubisoft Connect", "Ubisoft.Connect", "Ubisoft PC games launcher & services", "مشغّل ألعاب يوبيسوفت الرسمي", false);
-            Add("gaming", "🎮 Gaming", "🎮 الألعاب", "GOG Galaxy", "GOG.Galaxy", "DRM-free games store & unified library", "مكتبة ألعاب موحدة ومتجر GOG", false);
-            Add("gaming", "🎮 Gaming", "🎮 الألعاب", "Playnite", "Playnite.Playnite", "Open-source unified launcher for all game stores", "تجميع كل ألعابك من جميع المتاجر في واجهة واحدة", false);
-
-            // 10. Runtimes & Dev (14)
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "VC++ 2015-2022 (x64)", "Microsoft.VCRedist.2015+.x64", "Required C++ runtime for most Windows apps & games", "حزمة C++ الأساسية لتشغيل معظم البرامج بدون أخطاء DLL", true);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "VC++ 2015-2022 (x86)", "Microsoft.VCRedist.2015+.x86", "32-bit C++ runtime for legacy Windows software", "حزمة C++ 32-بت للبرامج القديمة", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", ".NET 8 Desktop Runtime", "Microsoft.DotNet.DesktopRuntime.8", "Runtime for modern WPF & WinForms .NET 8 apps", "بيئة تشغيل برامج .NET 8 الحديثة", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", ".NET 8 SDK", "Microsoft.DotNet.SDK.8", "Full .NET 8 SDK for building C# / WPF projects", "حزمة تطوير .NET 8 لبناء مشاريع C# و WPF", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "Java Runtime (JRE)", "Oracle.JavaRuntimeEnvironment", "Java runtime required for legacy web/enterprise apps", "بيئة تشغيل جافا للبرامج والأنظمة المؤسسية", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "Windows Terminal", "Microsoft.WindowsTerminal", "Modern tabbed terminal for PowerShell, CMD & WSL", "الطرفية الحديثة من مايكروسوفت بتبويبات متعددة", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "PowerShell 7", "Microsoft.PowerShell", "Modern cross-platform PowerShell 7", "إصدار PowerShell 7 الحديث والأسرع", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "Visual Studio Code", "Microsoft.VisualStudioCode", "Popular lightweight code & script editor", "محرر الأكواد الأشهر VS Code", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "Python 3.12", "Python.Python.3.12", "Python programming language & pip", "لغة بايثون للأتمتة والسكربتات", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "Node.js LTS", "OpenJS.NodeJS.LTS", "JavaScript runtime & npm package manager", "بيئة تشغيل Node.js المستقرة للمطورين", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "Git", "Git.Git", "Version control system & Git Bash", "أداة Git لإدارة المشاريع البرمجية", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "GitHub Desktop", "GitHub.GitHubDesktop", "Visual Git & GitHub desktop client", "واجهة رسومية سهلة لإدارة مشاريع GitHub", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "DBeaver Community", "DBeaver.DBeaver", "Universal database manager (SQL, MySQL, Postgres, SQLite)", "إدارة قواعد البيانات المختلفة من مكان واحد", false);
-            Add("dev", "⚙ Runtimes & Dev", "⚙ حزم التشغيل والبرمجة", "WinMerge", "WinMerge.WinMerge", "Visual file & folder diff / merge tool", "مقارنة الفروقات بين الملفات والمجلدات بدقة", false);
+            // 8. Gaming (الألعاب)
+            Add("gaming", "🎮 Gaming", "🎮 الألعاب", "Steam", "Valve.Steam", "Largest PC gaming platform & store", "منصة الألعاب الأشهر ستيم", starter: false, top15: false);
+            Add("gaming", "🎮 Gaming", "🎮 الألعاب", "Epic Games Launcher", "EpicGames.EpicGamesLauncher", "Epic Games store & weekly free games", "متجر إيبك جيمز للألعاب", starter: false, top15: false);
+            Add("gaming", "🎮 Gaming", "🎮 الألعاب", "GOG Galaxy", "GOG.Galaxy", "DRM-free games store & unified library", "مكتبة ألعاب موحدة ومتجر GOG", starter: false, top15: false);
+            Add("gaming", "🎮 Gaming", "🎮 الألعاب", "Playnite", "Playnite.Playnite", "Open-source unified launcher for all game stores", "تجميع كل ألعابك من جميع المتاجر في واجهة واحدة", starter: false, top15: false);
         }
 
-        private void BuildCategoryPills()
+        private void BuildCategoryTabs()
         {
-            CategoryBar.Children.Clear();
+            CategoryTabs.Items.Clear();
             var cats = new (string Key, string En, string Ar)[]
             {
-                ("all",      "★ All",            "★ الكل"),
-                ("browsers", "🌐 Browsers",       "🌐 المتصفحات"),
-                ("office",   "📄 Office & PDF",   "📄 الأوفيس وPDF"),
-                ("utils",    "🛠 System & Files", "🛠 النظام والملفات"),
-                ("hardware", "📊 Hardware",       "📊 الهاردوير"),
-                ("itnet",    "🌐 IT & Network",   "🌐 الدعم والشبكات"),
-                ("media",    "🎬 Media & Design", "🎬 الميديا والتصميم"),
-                ("comms",    "💬 Comms & Cloud",  "💬 التواصل والسحابة"),
-                ("security", "🔒 Security",       "🔒 الأمان"),
-                ("gaming",   "🎮 Gaming",         "🎮 الألعاب"),
-                ("dev",      "⚙ Runtimes & Dev",  "⚙ حزم التشغيل")
+                ("all",    "★ All",                    "★ الكل"),
+                ("maint",  "🛠 Maintenance & Hardware", "🛠 الصيانة والفحص"),
+                ("itnet",  "🌐 Network & Security",     "🌐 الشبكات والأمن"),
+                ("files",  "📁 Files & Backup",         "📁 الملفات والنسخ"),
+                ("office", "📄 Office & Productivity",  "📄 المكتبية والإنتاجية"),
+                ("media",  "🎬 Media & Design",         "🎬 الوسائط والتصميم"),
+                ("dev",    "⚙ Dev & Runtimes",          "⚙ المطورين والتشغيل"),
+                ("web",    "💬 Browsers & Comms",       "💬 المتصفحات والتواصل"),
+                ("gaming", "🎮 Gaming",                 "🎮 الألعاب")
             };
 
             foreach (var c in cats)
             {
-                string key = c.Key;
-                int cnt = key == "all" ? _allApps.Count : _allApps.Count(a => a.CatKey == key);
-                bool active = key == _activeCat;
-                var btn = new Button
+                int cnt = c.Key == "all" ? _allApps.Count : _allApps.Count(a => a.CatKey == c.Key);
+                var tab = new TabItem
                 {
-                    Content = $"{(_ar ? c.Ar : c.En)} ({cnt})",
-                    Style = (Style)FindResource(active ? "McPrimaryButton" : "McButton"),
-                    Height = 32,
-                    Padding = new Thickness(10, 4, 10, 4),
-                    Margin = new Thickness(0, 0, 6, 6),
-                    FontSize = 12
+                    Tag = c.Key,
+                    Header = $"{(_ar ? c.Ar : c.En)} ({cnt})",
+                    Padding = new Thickness(10, 6, 10, 6),
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = (Brush)FindResource("ForeBrush"),
+                    Background = (Brush)FindResource("CardBrush")
                 };
-                btn.Click += (s, e) =>
-                {
-                    _activeCat = key;
-                    BuildCategoryPills();
-                    ApplyFilter();
-                };
-                CategoryBar.Children.Add(btn);
+                CategoryTabs.Items.Add(tab);
+            }
+
+            if (CategoryTabs.Items.Count > 0)
+                CategoryTabs.SelectedIndex = 0;
+        }
+
+        private void CategoryTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (CategoryTabs.SelectedItem is TabItem tab && tab.Tag is string key)
+            {
+                _activeCat = key;
+                ApplyFilter();
             }
         }
 
         private void ApplyFilter()
         {
-            string q = (FilterBox.Text ?? "").Trim().ToLowerInvariant();
+            if (AppsGrid == null) return;
+            string q = (FilterBox?.Text ?? "").Trim().ToLowerInvariant();
             var filtered = _allApps.Where(a =>
                 (_activeCat == "all" || a.CatKey == _activeCat) &&
                 (string.IsNullOrEmpty(q) ||
@@ -279,18 +288,26 @@ namespace MouAlaCare
 
         private void FilterBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
 
+        private void Top15Btn_Click(object sender, RoutedEventArgs e)
+        {
+            foreach (var a in _allApps)
+                a.IsSelected = a.IsTop15;
+            try { AppsGrid.CommitEdit(DataGridEditingUnit.Cell, true); AppsGrid.CommitEdit(DataGridEditingUnit.Row, true); } catch { }
+            UpdateSelectionCounter();
+        }
+
         private void StarterBtn_Click(object sender, RoutedEventArgs e)
         {
             foreach (var a in _allApps)
                 if (a.IsStarter) a.IsSelected = true;
-            AppsGrid.Items.Refresh();
+            try { AppsGrid.CommitEdit(DataGridEditingUnit.Cell, true); AppsGrid.CommitEdit(DataGridEditingUnit.Row, true); } catch { }
             UpdateSelectionCounter();
         }
 
         private void ClearBtn_Click(object sender, RoutedEventArgs e)
         {
             foreach (var a in _allApps) a.IsSelected = false;
-            AppsGrid.Items.Refresh();
+            try { AppsGrid.CommitEdit(DataGridEditingUnit.Cell, true); AppsGrid.CommitEdit(DataGridEditingUnit.Row, true); } catch { }
             UpdateSelectionCounter();
         }
 
@@ -341,7 +358,7 @@ namespace MouAlaCare
             var selected = _allApps.Where(a => a.IsSelected).ToList();
             if (selected.Count == 0) return;
 
-            // SECURITY: IDs come from the catalog OR from winget search output; accept only real winget ID syntax
+            // SECURITY: IDs come from the catalog; accept only strict winget ID syntax
             var badIds = selected.Where(s => !SystemEngine.IsSafeWingetId(s.Id)).ToList();
             if (badIds.Count > 0)
             {
@@ -352,6 +369,15 @@ namespace MouAlaCare
                 return;
             }
 
+            string wingetPath = SystemEngine.ResolveSystemExe("winget.exe");
+            if (string.IsNullOrEmpty(wingetPath))
+            {
+                MessageBox.Show(_ar
+                    ? "لم يتم العثور على Winget موثوق من Microsoft. لن يستخدم MouAla Care أمر winget من PATH لأسباب أمنية. ثبّت App Installer من Microsoft Store ثم حاول مرة أخرى."
+                    : "A trusted Microsoft Winget executable was not found. MouAla Care will not fall back to PATH for security reasons. Install App Installer from Microsoft Store and try again.",
+                    "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             string names = string.Join("\n• ", selected.Select(s => $"{s.Name} ({s.Id})"));
             string prompt = _ar
                 ? $"سيتم تثبيت البرامج التالية بالتتابع عبر Winget ({selected.Count} برنامج):\n\n• {names}\n\nهل تريد البدء الآن؟"
@@ -361,17 +387,29 @@ namespace MouAlaCare
                 return;
 
             var ps = new StringBuilder();
+            ps.AppendLine($"$wg = '{wingetPath.Replace("'", "''")}'");
+
             ps.AppendLine($"Write-Host 'Installing {selected.Count} selected Winget package(s)...' -ForegroundColor Cyan");
             int idx = 1;
             foreach (var app in selected)
             {
-                string safeId = app.Id;   // validated above
+                string safeId = app.Id;   // validated above via IsSafeWingetId
                 string safeName = SystemEngine.SanitizeDisplay(app.Name);
                 ps.AppendLine($"Write-Host '[{idx}/{selected.Count}] Installing {safeName} ({safeId})...' -ForegroundColor Yellow");
-                ps.AppendLine($"winget install --id '{safeId}' -e --accept-package-agreements --accept-source-agreements");
+                // Pin the source: Store product IDs use msstore, catalog IDs use the winget source.
+                string source = safeId.Length == 12 && !safeId.Contains(".") ? "msstore" : "winget";
+                ps.AppendLine($"& $wg install --id '{safeId}' -e --source {source} --accept-package-agreements --accept-source-agreements");
+                ps.AppendLine("$ec = $LASTEXITCODE");
+                ps.AppendLine($"if ($ec -eq 0) {{ Write-Host '   [OK] Installed {safeName}' -ForegroundColor Green }}");
+                ps.AppendLine($"elseif ($ec -eq -1978335189 -or $ec -eq -1978335135) {{ Write-Host '   [OK] {safeName} is already installed and up to date.' -ForegroundColor Cyan }}");
+                ps.AppendLine("elseif ($ec -eq -1978335107) {");
+                ps.AppendLine($"    Write-Host '   [i] {safeName} is a user-scope package — retrying in standard user context...' -ForegroundColor Cyan");
+                ps.AppendLine($"    $runas = [System.IO.Path]::Combine($env:WINDIR, 'System32', 'runas.exe'); & $runas /trustlevel:0x20000 \"winget install --id {safeId} -e --source {source} --accept-package-agreements --accept-source-agreements\"");
+                ps.AppendLine("}");
+                ps.AppendLine("else { Write-Host ('   [!] Finished with Exit Code: ' + $ec) -ForegroundColor Yellow }");
                 idx++;
             }
-            ps.AppendLine("Write-Host 'All selected Winget installations finished!' -ForegroundColor Green");
+            ps.AppendLine("Write-Host '`nSelected Winget installations finished. Review any [!] exit codes above.' -ForegroundColor Cyan");
 
             SystemEngine.RunPowerShell(ps.ToString(), "Winget Batch Installer");
         }

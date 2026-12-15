@@ -31,9 +31,15 @@ namespace MouAlaCare.Services
             return path;
         }
 
-        private static string CsvEscape(string value)
+        // SECURITY (v9.4.0): Neutralize CSV / Excel Formula Injection (=, +, -, @, TAB, CR)
+        public static string CsvEscape(string value)
         {
             string v = value ?? "";
+            string trimmedStart = v.TrimStart(' ');
+            if (v.Length > 0 && ("=+-@\t\r".IndexOf(v[0]) >= 0 || (trimmedStart.Length > 0 && "=+-@\t\r".IndexOf(trimmedStart[0]) >= 0)))
+            {
+                v = "'" + v;
+            }
             return "\"" + v.Replace("\"", "\"\"") + "\"";
         }
 
@@ -44,8 +50,8 @@ namespace MouAlaCare.Services
             string dirAttr = arabic ? "rtl" : "ltr";
             sb.AppendLine($"<!doctype html><html dir='{dirAttr}'><head><meta charset='utf-8'><title>MouAla Care — Client Work Report</title>");
             sb.AppendLine("<style>body{font-family:Segoe UI,Arial;background:#f8fafc;color:#0f172a;margin:32px;max-width:920px}h1{color:#0284c7;margin-bottom:4px}h2{color:#0f172a;border-bottom:2px solid #e2e8f0;padding-bottom:6px;margin-top:24px}.meta{color:#475569;font-size:13px;margin-bottom:18px}.btn{background:#0284c7;color:#fff;border:none;padding:9px 18px;border-radius:8px;cursor:pointer;font-weight:bold;font-size:13px}table{border-collapse:collapse;width:100%;margin-top:10px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.08)}th,td{border:1px solid #cbd5e1;padding:9px 12px;text-align:start;font-size:13px}th{background:#f1f5f9;color:#0f172a}@media print{.no-print{display:none}body{margin:12px}}</style></head><body>");
-            sb.AppendLine($"<div class='no-print' style='float:{(arabic ? "left" : "right")}'><button class='btn' onclick='window.print()'>{(arabic ? "🖨 طباعة / حفظ كـ PDF" : "🖨 Print / Save as PDF")}</button></div>");
-            sb.AppendLine($"<h1>{(arabic ? "تقرير الصيانة والعمليات — MouAla Care v{AppVersion} IT Pro" : "IT Maintenance & Session Report — MouAla Care v{AppVersion} IT Pro")}</h1>");
+            sb.AppendLine($"<div class='no-print' style='float:{(arabic ? "left" : "right")}'><button class='btn' onclick='window.print()'>{(arabic ? "🖨 طباعة التقرير" : "🖨 Print Report")}</button></div>");
+            sb.AppendLine($"<h1>{(arabic ? $"تقرير الصيانة والعمليات — MouAla Care v{AppVersion} IT Pro" : $"IT Maintenance & Session Report — MouAla Care v{AppVersion} IT Pro")}</h1>");
             sb.AppendLine($"<div class='meta'><b>{(arabic ? "التاريخ:" : "Date:")}</b> {DateTime.Now:yyyy-MM-dd HH:mm:ss} &nbsp;|&nbsp; <b>{(arabic ? "اسم الجهاز:" : "Computer:")}</b> {WebUtility.HtmlEncode(Environment.MachineName)} &nbsp;|&nbsp; <b>{(arabic ? "المستخدم:" : "Technician/User:")}</b> {WebUtility.HtmlEncode(Environment.UserName)}</div>");
             if (id != null)
             {
@@ -67,79 +73,17 @@ namespace MouAlaCare.Services
             return file;
         }
 
-        public static string ExportFullHtmlReport(HardwareSnapshot snap, PcIdentitySummary id, List<HealthFinding> findings, List<DiskSmartRow> disks)
-        {
-            string file = Path.Combine(GetReportsDirectory(), $"MouAlaCare_Report_{DateTime.Now:yyyyMMdd_HHmmss}.html");
-            var sb = new StringBuilder();
-            sb.AppendLine("<!doctype html><html><head><meta charset='utf-8'><title>MouAla Care IT Pro Report</title>");
-            sb.AppendLine("<style>body{font-family:Segoe UI,Arial;background:#0b0e17;color:#f0f4fc;margin:28px}h1,h2{color:#22d3ee}table{border-collapse:collapse;width:100%;margin-bottom:22px;background:#131826}th,td{border:1px solid #263048;padding:8px;text-align:left}th{background:#1b2234;color:#22d3ee}</style></head><body>");
-            sb.AppendLine($"<h1>MouAla Care v{AppVersion} IT Pro — System Report</h1><p><b>Computer:</b> {WebUtility.HtmlEncode(Environment.MachineName)} | <b>Generated:</b> {DateTime.Now:yyyy-MM-dd HH:mm:ss}</p>");
-            if (id != null)
-            {
-                sb.AppendLine("<h2>Network &amp; Identity</h2><table><tr><th>Field</th><th>Value</th></tr>");
-                sb.AppendLine($"<tr><td>Domain / Workgroup</td><td>{WebUtility.HtmlEncode(id.DomainOrWorkgroup)}</td></tr>");
-                sb.AppendLine($"<tr><td>Ethernet MAC</td><td>{WebUtility.HtmlEncode(id.EthernetMac)}</td></tr>");
-                sb.AppendLine($"<tr><td>Primary IP</td><td>{WebUtility.HtmlEncode(id.PrimaryIp)}</td></tr>");
-                sb.AppendLine($"<tr><td>Disks</td><td>{WebUtility.HtmlEncode(id.DiskSummary)}</td></tr></table>");
-            }
-            if (snap != null)
-            {
-                sb.AppendLine("<h2>Hardware Summary</h2><table><tr><th>Component</th><th>Details</th></tr>");
-                sb.AppendLine($"<tr><td>CPU</td><td>{WebUtility.HtmlEncode(snap.CpuName)} ({snap.CpuLoad:N1}%)</td></tr>");
-                sb.AppendLine($"<tr><td>GPU</td><td>{WebUtility.HtmlEncode(snap.GpuName)}</td></tr>");
-                sb.AppendLine($"<tr><td>RAM</td><td>{snap.RamUsedGB:N1} / {snap.RamTotalGB:N1} GB ({snap.RamPercent:N0}%)</td></tr>");
-                sb.AppendLine($"<tr><td>OS / Board</td><td>{WebUtility.HtmlEncode(snap.OsCaption)} | {WebUtility.HtmlEncode(snap.BoardName)}</td></tr>");
-                sb.AppendLine($"<tr><td>Uptime</td><td>{WebUtility.HtmlEncode(snap.UptimeText)}</td></tr></table>");
-            }
-            if (findings != null && findings.Count > 0)
-            {
-                sb.AppendLine("<h2>Health Findings</h2><table><tr><th>Level</th><th>Finding</th><th>Details</th></tr>");
-                foreach (var f in findings)
-                    sb.AppendLine($"<tr><td>{WebUtility.HtmlEncode(f.Level)}</td><td>{WebUtility.HtmlEncode(f.Title)}</td><td>{WebUtility.HtmlEncode(f.Detail)}</td></tr>");
-                sb.AppendLine("</table>");
-            }
-            if (disks != null && disks.Count > 0)
-            {
-                sb.AppendLine("<h2>SMART Disk Health</h2><table><tr><th>Disk</th><th>Model</th><th>Type</th><th>Size</th><th>Status</th><th>Life</th><th>Temp</th><th>Hours</th><th>Errors</th></tr>");
-                foreach (var d in disks)
-                    sb.AppendLine($"<tr><td>{WebUtility.HtmlEncode(d.DiskIndex)}</td><td>{WebUtility.HtmlEncode(d.Model)}</td><td>{WebUtility.HtmlEncode(d.MediaType)}</td><td>{WebUtility.HtmlEncode(d.SizeText)}</td><td>{WebUtility.HtmlEncode(d.HealthStatus)}</td><td>{WebUtility.HtmlEncode(d.HealthRemainText)}</td><td>{WebUtility.HtmlEncode(d.TempText)}</td><td>{WebUtility.HtmlEncode(d.PowerOnHoursText)}</td><td>{WebUtility.HtmlEncode(d.ErrorsText)}</td></tr>");
-                sb.AppendLine("</table>");
-            }
-            sb.AppendLine("</body></html>");
-            File.WriteAllText(file, sb.ToString(), Encoding.UTF8);
-            return file;
-        }
-
-
-        private static string FindChromiumBrowser()
-        {
-            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-            string pf64 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string la   = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string[] candidates =
-            {
-                Path.Combine(pf86, @"Microsoft\Edge\Application\msedge.exe"),
-                Path.Combine(pf64, @"Microsoft\Edge\Application\msedge.exe"),
-                Path.Combine(pf64, @"Google\Chrome\Application\chrome.exe"),
-                Path.Combine(pf86, @"Google\Chrome\Application\chrome.exe"),
-                Path.Combine(la,   @"Google\Chrome\Application\chrome.exe")
-            };
-            foreach (var c in candidates)
-                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
-            return null;
-        }
-
-        public static (string FilePath, bool IsPdf) ExportFullPdfReport(HardwareSnapshot snap, PcIdentitySummary id, List<HealthFinding> findings, List<DiskSmartRow> disks, bool arabic)
+        // SECURITY (v9.5.0): Removed elevated headless browser PDF generation; exports clean printable HTML directly.
+        public static string ExportFullHtmlReport(HardwareSnapshot snap, PcIdentitySummary id, List<HealthFinding> findings, List<DiskSmartRow> disks, bool arabic = false)
         {
             string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            string pdfFile = Path.Combine(GetReportsDirectory(), $"MouAlaCare_Report_{stamp}.pdf");
-            string tmpHtml = Path.Combine(GetReportsDirectory(), $"MouAlaCare_Report_{stamp}.html");
+            string htmlFile = Path.Combine(GetReportsDirectory(), $"MouAlaCare_Report_{stamp}.html");
 
             string dirAttr = arabic ? "rtl" : "ltr";
             var sb = new StringBuilder();
             sb.AppendLine($"<!doctype html><html dir='{dirAttr}'><head><meta charset='utf-8'><title>MouAla Care IT Pro Report</title>");
-            sb.AppendLine("<style>@page{size:A4;margin:14mm}body{font-family:'Segoe UI',Arial,sans-serif;background:#ffffff;color:#0f172a;margin:20px;line-height:1.45}h1{color:#0284c7;margin:0 0 6px 0;font-size:22px}h2{color:#0f172a;border-bottom:2px solid #e2e8f0;padding-bottom:4px;margin:18px 0 8px 0;font-size:15px}.meta{color:#475569;font-size:12.5px;margin-bottom:14px}table{border-collapse:collapse;width:100%;margin-bottom:14px;font-size:12px}th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:start}th{background:#f1f5f9;color:#0f172a;font-weight:600}.btn{background:#0284c7;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-weight:bold;font-size:12.5px}@media print{.no-print{display:none}body{margin:0}}</style></head><body>");
-            sb.AppendLine($"<div class='no-print' style='float:{(arabic ? "left" : "right")}'><button class='btn' onclick='window.print()'>{(arabic ? "🖨 طباعة / حفظ كـ PDF" : "🖨 Print / Save as PDF")}</button></div>");
+            sb.AppendLine("<style>@page{size:A4;margin:14mm}body{font-family:'Segoe UI',Arial,sans-serif;background:#ffffff;color:#0f172a;margin:24px;max-width:980px;line-height:1.45}h1{color:#0284c7;margin:0 0 6px 0;font-size:22px}h2{color:#0f172a;border-bottom:2px solid #e2e8f0;padding-bottom:4px;margin:18px 0 8px 0;font-size:15px}.meta{color:#475569;font-size:12.5px;margin-bottom:14px}table{border-collapse:collapse;width:100%;margin-bottom:14px;font-size:12px}th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:start}th{background:#f1f5f9;color:#0f172a;font-weight:600}.btn{background:#0284c7;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-weight:bold;font-size:12.5px}@media print{.no-print{display:none}body{margin:0}}</style></head><body>");
+            sb.AppendLine($"<div class='no-print' style='float:{(arabic ? "left" : "right")}'><button class='btn' onclick='window.print()'>{(arabic ? "🖨 طباعة التقرير" : "🖨 Print Report")}</button></div>");
             sb.AppendLine($"<h1>{(arabic ? $"تقرير فحص النظام الشامل — MouAla Care v{AppVersion} IT Pro" : $"MouAla Care v{AppVersion} IT Pro — System Report")}</h1>");
             sb.AppendLine($"<div class='meta'><b>{(arabic ? "اسم الجهاز:" : "Computer:")}</b> {WebUtility.HtmlEncode(Environment.MachineName)} &nbsp;|&nbsp; <b>{(arabic ? "التاريخ:" : "Generated:")}</b> {DateTime.Now:yyyy-MM-dd HH:mm:ss}</div>");
 
@@ -175,47 +119,8 @@ namespace MouAlaCare.Services
                 sb.AppendLine("</table>");
             }
             sb.AppendLine("</body></html>");
-            File.WriteAllText(tmpHtml, sb.ToString(), new UTF8Encoding(true));
-
-            string browser = FindChromiumBrowser();
-            if (!string.IsNullOrEmpty(browser))
-            {
-                try
-                {
-                    string fileUri = new Uri(tmpHtml).AbsoluteUri;
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = browser,
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true
-                    };
-                    psi.ArgumentList.Add("--headless");
-                    psi.ArgumentList.Add("--disable-gpu");
-                    psi.ArgumentList.Add("--no-pdf-header-footer");
-                    psi.ArgumentList.Add("--print-to-pdf=" + pdfFile);
-                    psi.ArgumentList.Add(fileUri);
-
-                    using (var p = Process.Start(psi))
-                    {
-                        if (p != null && !p.WaitForExit(20000))
-                        {
-                            try { p.Kill(true); } catch { }
-                        }
-                    }
-
-                    if (File.Exists(pdfFile) && new FileInfo(pdfFile).Length > 1024)
-                    {
-                        try { File.Delete(tmpHtml); } catch { }
-                        return (pdfFile, true);
-                    }
-                }
-                catch { }
-            }
-
-            // Graceful fallback if no Chromium engine is present
-            return (tmpHtml, false);
+            File.WriteAllText(htmlFile, sb.ToString(), new UTF8Encoding(true));
+            return htmlFile;
         }
 
     }

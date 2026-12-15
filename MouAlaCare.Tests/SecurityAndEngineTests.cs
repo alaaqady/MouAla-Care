@@ -257,5 +257,187 @@ namespace MouAlaCare.Tests
             Assert.Equal("198.51.100.3", allBest[0].Ip);
         }
 
+        // ====================================================================
+        // v9.4.0 SECURITY HARDENING REGRESSION TESTS
+        // ====================================================================
+        [Theory]
+        [InlineData("auto", true)]
+        [InlineData("delayed-auto", true)]
+        [InlineData("demand", true)]
+        [InlineData("disabled", true)]
+        [InlineData("auto binPath= C:\\evil.exe", false)]
+        [InlineData("demand obj= LocalSystem", false)]
+        [InlineData("", false)]
+        [InlineData("auto; calc.exe", false)]
+        public void IsAllowedServiceStartMode_BlocksScArgumentInjection(string mode, bool expected)
+        {
+            Assert.Equal(expected, TweaksEngine.IsAllowedServiceStartMode(mode));
+        }
+
+        [Fact]
+        public void SanitizeRestorePointDescription_StripsUnicodeQuotesAndShellChars()
+        {
+            string input = "Before Update\u2018; calc.exe; $env:TEMP `whoami`";
+            string cleaned = MaintenanceEngine.SanitizeRestorePointDescription(input);
+            Assert.DoesNotContain("\u2018", cleaned);
+            Assert.DoesNotContain("'", cleaned);
+            Assert.DoesNotContain(";", cleaned);
+            Assert.DoesNotContain("$", cleaned);
+            Assert.DoesNotContain("`", cleaned);
+            Assert.StartsWith("Before Update", cleaned);
+        }
+
+        [Fact]
+        public void IsValidOpenVpnConfigContent_StrictAllowlistBlocksConfigAndUnknownDirectives()
+        {
+            string safe = "client\ndev tun\nproto tcp\nremote 198.51.100.10 443\nnobind\n<ca>\nCERTDATA\n</ca>\n";
+            Assert.True(VpnEngine.IsValidOpenVpnConfigContent(safe));
+
+            string configInclude = "client\nremote 198.51.100.10 443\nconfig C:\\evil\\hooks.ovpn\n";
+            Assert.False(VpnEngine.IsValidOpenVpnConfigContent(configInclude));
+
+            string mgmt = "client\nremote 198.51.100.10 443\nmanagement 127.0.0.1 7505\n";
+            Assert.False(VpnEngine.IsValidOpenVpnConfigContent(mgmt));
+
+            string setenv = "client\nremote 198.51.100.10 443\nsetenv EVIL 1\n";
+            Assert.False(VpnEngine.IsValidOpenVpnConfigContent(setenv));
+        }
+
+        [Fact]
+        public void ValidateWireGuardConfig_StrictAllowlistBlocksUnknownKeysAndSections()
+        {
+            string unknownKey = "[Interface]\nPrivateKey = AAAA\nSaveConfig = true\n\n[Peer]\nPublicKey = BBBB\nEndpoint = 1.2.3.4:51820\n";
+            Assert.False(VpnEngine.IsValidWireGuardConfigContent(unknownKey));
+
+            string unknownSection = "[Interface]\nPrivateKey = AAAA\n[Peer]\nPublicKey = BBBB\n[Malicious]\nCmd = calc\n";
+            Assert.False(VpnEngine.IsValidWireGuardConfigContent(unknownSection));
+        }
+
+        [Fact]
+        public void ParseVpnGateCsv_SanitizesPathTraversalCountryCode()
+        {
+            string csv =
+                "*vpn_servers\n" +
+                "#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions,Uptime,TotalUsers,TotalTraffic,LogType,Operator,Message,OpenVPN_ConfigData_Base64\n" +
+                "vpn1,198.51.100.10,500000,45,85000000,Evil,../../etc,12,1000,500,999999,2weeks,op,msg,Y2xpZW50\n";
+            var rows = VpnEngine.ParseVpnGateCsv(csv, arabic: false);
+            Assert.Single(rows);
+            Assert.Equal("", rows[0].CountryCode);
+        }
+
+        [Theory]
+        [InlineData("=CMD|' /C calc'!A0", "\"'=CMD|' /C calc'!A0\"")]
+        [InlineData("+1+1", "\"'+1+1\"")]
+        [InlineData("-2+3", "\"'-2+3\"")]
+        [InlineData("@SUM(A1:A2)", "\"'@SUM(A1:A2)\"")]
+        [InlineData("Normal text", "\"Normal text\"")]
+        public void CsvEscape_NeutralizesFormulaInjection(string input, string expected)
+        {
+            Assert.Equal(expected, SystemEngine.CsvEscape(input));
+        }
+
+        [Fact]
+        public void InspectWingetImportJson_DetectsPackagesAndNonOfficialSources()
+        {
+            string officialJson = "{\"Sources\":[{\"SourceDetails\":{\"Name\":\"winget\",\"Argument\":\"https://cdn.winget.microsoft.com/cache\"},\"Packages\":[{\"PackageIdentifier\":\"7zip.7zip\"}]}]}";
+            var ok = SystemEngine.InspectWingetImportJson(officialJson);
+            Assert.True(ok.Valid);
+            Assert.False(ok.HasNonOfficialSource);
+            Assert.Single(ok.PackageIds);
+
+            string customSrcJson = "{\"Sources\":[{\"SourceDetails\":{\"Name\":\"custom\",\"Argument\":\"https://untrusted.example/repo\"},\"Packages\":[{\"PackageIdentifier\":\"Vendor.App\"}]}]}";
+            var warn = SystemEngine.InspectWingetImportJson(customSrcJson);
+            Assert.True(warn.Valid);
+            Assert.True(warn.HasNonOfficialSource);
+
+            string badIdJson = "{\"Sources\":[{\"SourceDetails\":{\"Name\":\"winget\"},\"Packages\":[{\"PackageIdentifier\":\"7zip.7zip; calc.exe\"}]}]}";
+            var bad = SystemEngine.InspectWingetImportJson(badIdJson);
+            Assert.False(bad.Valid);
+        }
+
+        [Fact]
+        public void SanitizeLogText_RedactsProductKeysAndPrivateKeys()
+        {
+            string raw = "Activation failed for ABCDE-12345-FGHIJ-67890-KLMNO and PrivateKey = supersecretbase64==";
+            string clean = MouAlaCare.App.SanitizeLogText(raw);
+            Assert.DoesNotContain("ABCDE-12345", clean);
+            Assert.DoesNotContain("supersecretbase64", clean);
+            Assert.Contains("[REDACTED]", clean);
+        }
+
+        [Fact]
+        public void VerifyAuthenticodeSignature_RejectsMissingAndUnsignedPaths()
+        {
+            Assert.False(SystemEngine.VerifyAuthenticodeSignature(""));
+            Assert.False(SystemEngine.VerifyAuthenticodeSignature(@"C:\NonExistent\fake_binary.exe"));
+        }
+
+        [Fact]
+        public void ResolveSystemExe_RejectsUntrustedArbitraryExePaths()
+        {
+            Assert.Null(SystemEngine.ResolveSystemExe(@"C:\Temp\evil.exe"));
+            Assert.Null(SystemEngine.ResolveSystemExe("unknown_nonexistent_tool.exe"));
+        }
+
+
+        [Fact]
+        public void ResolveSystemExe_RejectsExecutablesOutsideTrustedWindowsAndProgramFilesRoots()
+        {
+            string userTempExe = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mouala-untrusted-test.exe");
+            try
+            {
+                System.IO.File.WriteAllText(userTempExe, "not an executable");
+                Assert.False(SystemEngine.IsTrustedInstalledExecutablePath(userTempExe));
+                Assert.Null(SystemEngine.ResolveSystemExe(userTempExe));
+            }
+            finally
+            {
+                try { if (System.IO.File.Exists(userTempExe)) System.IO.File.Delete(userTempExe); } catch { }
+            }
+
+            string systemCmd = System.IO.Path.Combine(SystemEngine.SystemDir, "cmd.exe");
+            Assert.True(SystemEngine.IsTrustedInstalledExecutablePath(systemCmd));
+        }
+
+        [Fact]
+        public void IsValidOpenVpnConfigContent_RejectsInvalidRemoteAndNestedInlineBlocks()
+        {
+            Assert.False(VpnEngine.IsValidOpenVpnConfigContent("client\nremote\n"));
+            Assert.False(VpnEngine.IsValidOpenVpnConfigContent("client\nremote vpn.example 70000\n"));
+            Assert.False(VpnEngine.IsValidOpenVpnConfigContent("client\nremote vpn.example 443\n<ca>\n<key>\nDATA\n</key>\n</ca>\n"));
+            Assert.False(VpnEngine.IsValidOpenVpnConfigContent("client\nremote vpn.example 443\n<ca>\nDATA\n</key>\n"));
+        }
+
+        [Fact]
+        public void ValidateWireGuardConfig_RejectsDuplicateKeysAndInterfaceSections()
+        {
+            string duplicateKey = "[Interface]\nPrivateKey = AAAA\nPrivateKey = BBBB\n[Peer]\nPublicKey = CCCC\n";
+            Assert.False(VpnEngine.IsValidWireGuardConfigContent(duplicateKey));
+
+            string duplicateInterface = "[Interface]\nPrivateKey = AAAA\n[Interface]\nPrivateKey = BBBB\n[Peer]\nPublicKey = CCCC\n";
+            Assert.False(VpnEngine.IsValidWireGuardConfigContent(duplicateInterface));
+
+            string peerWithoutKey = "[Interface]\nPrivateKey = AAAA\n[Peer]\nAllowedIPs = 0.0.0.0/0\n[Peer]\nPublicKey = CCCC\n";
+            Assert.False(VpnEngine.IsValidWireGuardConfigContent(peerWithoutKey));
+        }
+
+        [Fact]
+        public void LegacyShellInterfaces_AreRemoved()
+        {
+            Assert.Null(typeof(SystemEngine).GetMethod("RunCmd"));
+            Assert.Null(typeof(SystemEngine).GetMethod("RunHidden"));
+            Assert.Null(typeof(ItEngineerEngine).GetMethod("RelaxPointAndPrintPolicy"));
+            Assert.Null(typeof(TweaksEngine).GetMethod("RestartExplorer"));
+        }
+
+        [Fact]
+        public void CleanupCategories_PreserveRecentTemporaryFiles()
+        {
+            var categories = SystemEngine.CreateCleanupCategories();
+            Assert.All(
+                categories.Where(c => c.Key == "utemp" || c.Key == "wtemp" || c.Key == "edge" || c.Key == "chrome"),
+                c => Assert.True(c.MinAgeHours >= 24));
+        }
+
     }
 }

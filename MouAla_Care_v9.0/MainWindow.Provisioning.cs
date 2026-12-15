@@ -17,40 +17,9 @@ namespace MouAlaCare
         {
             var sp = new StackPanel();
 
-            sp.Children.Add(MakeSectionHeader(L("📁 Local Scan Folder & Scanner Tools", "📁 مجلد السكانر وأدوات المسح الضوئي")));
+            sp.Children.Add(MakeSectionHeader(L("📠 Scanner Tools", "📠 أدوات السكانر")));
             var scanCard = new Border { Style = (Style)FindResource("McCard"), Margin = new Thickness(0, 0, 0, 12) };
-            var scanStack = new StackPanel();
-            scanStack.Children.Add(new TextBlock
-            {
-                Text = L("Creates local C:\\Scan folder (without network sharing) and sets it as the default Windows scanner folder.",
-                         "ينشئ مجلد C:\\Scan محلياً فقط (بدون مشاركة على الشبكة) ويضبطه كمجلد افتراضي للسكانر في ويندوز."),
-                Foreground = (Brush)FindResource("MutedBrush"),
-                FontSize = 11.5,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 8)
-            });
-
             var scanWp = new WrapPanel();
-            scanWp.Children.Add(MakeBtnAsync(
-                L("📁 Create Scan Folder Only (C:\\Scan)", "📁 إنشاء مجلد Scan فقط (C:\\Scan)"),
-                L("Creates local C:\\Scan folder only without SMB network sharing", "ينشئ مجلد C:\\Scan محلياً فقط بدون تفعيل المشاركة الشبكية"),
-                "safe", async () =>
-                {
-                    bool ar = _settings.IsArabic;
-                    var res = await Task.Run(() => ItEngineerEngine.CreateScanFolderOnly(ar));
-                    if (res.Success && !string.IsNullOrEmpty(res.FolderPath))
-                    {
-                        try { Clipboard.SetText(res.FolderPath); } catch { }
-                        Log("Created local Scan folder: " + res.FolderPath);
-                        ShowToast(L("Created C:\\Scan (path copied).", "تم إنشاء مجلد C:\\Scan بنجاح (تم نسخ المسار)."));
-                        SystemEngine.RunTool("explorer.exe", res.FolderPath);
-                    }
-                    else
-                    {
-                        Log("Scan folder error: " + res.Message);
-                        ShowToast(res.Message, isError: true);
-                    }
-                }, true, 260));
 
             scanWp.Children.Add(MakeBtn(
                 L("📠 Windows Fax & Scan", "📠 فتح Windows Fax & Scan"),
@@ -62,8 +31,7 @@ namespace MouAlaCare
                 L("Opens wiaacmgr.exe", "يفتح معالج المسح الضوئي المباشر"),
                 "safe", () => SystemEngine.RunTool("wiaacmgr.exe"), false, 200));
 
-            scanStack.Children.Add(scanWp);
-            scanCard.Child = scanStack;
+            scanCard.Child = scanWp;
             sp.Children.Add(scanCard);
 
             sp.Children.Add(MakeSectionHeader(L("🖨 Printer Maintenance & Quick Tools", "🖨 صيانة الطابعات والأدوات السريعة")));

@@ -89,11 +89,11 @@ namespace MouAlaCare
             string SelectedNicName() => (grid.SelectedItem as AdapterRow)?.Name;
 
             var dnsBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
-            dnsBar.Children.Add(MakeBtn("Cloudflare (1.1.1.1)", L("Apply Cloudflare fast DNS", "تفعيل Cloudflare DNS السريع"), "confirm", () => ApplyDns("1.1.1.1", "1.0.0.1", SelectedNicName()), false, 175));
-            dnsBar.Children.Add(MakeBtn("Google (8.8.8.8)", L("Apply Google Public DNS", "تفعيل Google DNS"), "confirm", () => ApplyDns("8.8.8.8", "8.8.4.4", SelectedNicName()), false, 160));
-            dnsBar.Children.Add(MakeBtn("Quad9 (9.9.9.9)", L("Apply Quad9 Security DNS", "تفعيل Quad9 الأمني"), "confirm", () => ApplyDns("9.9.9.9", "149.112.112.112", SelectedNicName()), false, 160));
-            dnsBar.Children.Add(MakeBtn(L("🛡 Family Safe DNS (1.1.1.3)", "🛡 DNS حجب الإباحية (1.1.1.3)"), L("Cloudflare for Families (1.1.1.3 / 1.0.0.3) — blocks adult content & malware", "يحجب المواقع الإباحية والضارة عبر Cloudflare Family (1.1.1.3 / 1.0.0.3)"), "confirm", () => ApplyDns("1.1.1.3", "1.0.0.3", SelectedNicName()), false, 225));
-            dnsBar.Children.Add(MakeBtn(L("🚫 AdBlock DNS (AdGuard)", "🚫 DNS حجب الإعلانات (AdGuard)"), L("AdGuard DNS (94.140.14.14 / 94.140.15.15) — blocks ads & trackers", "يحجب الإعلانات والمتتبعات عبر AdGuard DNS (94.140.14.14 / 94.140.15.15)"), "confirm", () => ApplyDns("94.140.14.14", "94.140.15.15", SelectedNicName()), false, 225));
+            dnsBar.Children.Add(MakeBtn("Cloudflare (1.1.1.1)", L("Apply Cloudflare fast DNS", "تفعيل Cloudflare DNS السريع"), "confirm", () => { _ = ApplyDnsAsync("1.1.1.1", "1.0.0.1", SelectedNicName()); }, false, 175));
+            dnsBar.Children.Add(MakeBtn("Google (8.8.8.8)", L("Apply Google Public DNS", "تفعيل Google DNS"), "confirm", () => { _ = ApplyDnsAsync("8.8.8.8", "8.8.4.4", SelectedNicName()); }, false, 160));
+            dnsBar.Children.Add(MakeBtn("Quad9 (9.9.9.9)", L("Apply Quad9 Security DNS", "تفعيل Quad9 الأمني"), "confirm", () => { _ = ApplyDnsAsync("9.9.9.9", "149.112.112.112", SelectedNicName()); }, false, 160));
+            dnsBar.Children.Add(MakeBtn(L("🛡 Family Safe DNS (1.1.1.3)", "🛡 DNS حجب الإباحية (1.1.1.3)"), L("Cloudflare for Families (1.1.1.3 / 1.0.0.3) — blocks adult content & malware", "يحجب المواقع الإباحية والضارة عبر Cloudflare Family (1.1.1.3 / 1.0.0.3)"), "confirm", () => { _ = ApplyDnsAsync("1.1.1.3", "1.0.0.3", SelectedNicName()); }, false, 225));
+            dnsBar.Children.Add(MakeBtn(L("🚫 AdBlock DNS (AdGuard)", "🚫 DNS حجب الإعلانات (AdGuard)"), L("AdGuard DNS (94.140.14.14 / 94.140.15.15) — blocks ads & trackers", "يحجب الإعلانات والمتتبعات عبر AdGuard DNS (94.140.14.14 / 94.140.15.15)"), "confirm", () => { _ = ApplyDnsAsync("94.140.14.14", "94.140.15.15", SelectedNicName()); }, false, 225));
             dnsBar.Children.Add(MakeBtn(L("Auto DNS (DHCP)", "DNS تلقائي"), L("Restore router automatic DNS", "استعادة DNS التلقائي"), "confirm", () =>
             {
                 string nic = SelectedNicName();
@@ -103,10 +103,7 @@ namespace MouAlaCare
                     : L("Reset DNS to DHCP on all active adapters?", "إعادة DNS للوضع التلقائي على جميع الكروت النشطة؟");
                 if (Confirm(msg))
                 {
-                    string ps = useSingle
-                        ? $"Set-DnsClientServerAddress -InterfaceAlias '{nic.Replace("'", "''")}' -ResetServerAddresses; ipconfig /flushdns; Write-Host 'DNS Reset!' -ForegroundColor Green"
-                        : "Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses }; ipconfig /flushdns; Write-Host 'DNS Reset!' -ForegroundColor Green";
-                    SystemEngine.RunPowerShell(ps, "Reset DNS");
+                    _ = ResetDnsAsync(useSingle ? nic : null);
                 }
             }, false, 155));
             sp.Children.Add(dnsBar);
@@ -116,18 +113,18 @@ namespace MouAlaCare
             wp.Children.Add(MakeBtn(L("🔌 Network Adapters (ncpa.cpl)", "🔌 كروت الشبكة (ncpa.cpl)"), L("Opens Network Connections to set Static IP / DNS", "يفتح كروت الشبكة لضبط IP الثابت وDNS"), "safe",
                 () => SystemEngine.RunTool("ncpa.cpl"), false, 230));
             wp.Children.Add(MakeBtn(L("📋 Full IP Config (/all)", "📋 فحص IP الشامل (/all)"), L("Displays full IP, Gateway, DNS & MAC details", "يعرض تفاصيل IP وGateway وDNS وMAC"), "safe",
-                () => SystemEngine.RunCmd("ipconfig /all", "IP Configuration"), false, 200));
+                () => SystemEngine.RunConsoleTool("ipconfig.exe", new[] { "/all" }, "IP Configuration"), false, 200));
             wp.Children.Add(MakeBtn(L("🔄 Full Network Reset", "🔄 إعادة ضبط الشبكة بالكامل"), L("Flushes DNS, resets Winsock & TCP/IP stack", "يفرّغ DNS ويعيد ضبط Winsock وTCP/IP"), "confirm", () =>
             {
                 if (Confirm(L("Reset DNS, Winsock & TCP/IP stack?", "إعادة ضبط الشبكة (DNS + Winsock + IP)؟")))
-                    SystemEngine.RunCmd("ipconfig /flushdns & netsh winsock reset & netsh int ip reset", "Network Reset");
+                    SystemEngine.RunConsoleTools(new[] { ("ipconfig.exe", new[] { "/flushdns" }), ("netsh.exe", new[] { "winsock", "reset" }), ("netsh.exe", new[] { "int", "ip", "reset" }) }, "Network Reset");
             }, false, 215));
             wp.Children.Add(MakeBtn(L("📂 Shared Folders (fsmgmt)", "📂 المجلدات المشاركة (fsmgmt)"), L("Inspects active SMB shares and open sessions", "يعرض المجلدات المشاركة والجلسات المفتوحة"), "safe",
                 () => SystemEngine.RunTool("fsmgmt.msc"), false, 225));
             wp.Children.Add(MakeBtn(L("🌐 Proxy / Internet Options", "🌐 خيارات الإنترنت والبروكسي"), L("Opens inetcpl.cpl", "يفتح إعدادات البروكسي والشهادات"), "safe",
                 () => SystemEngine.RunTool("inetcpl.cpl"), false, 215));
             wp.Children.Add(MakeBtn(L("🔄 Group Policy (gpupdate)", "🔄 تحديث الدومين (gpupdate)"), L("Runs gpupdate /force", "يحدّث سياسات الدومين فوراً"), "confirm",
-                () => SystemEngine.RunCmd("gpupdate /force", "GPUpdate"), false, 215));
+                () => SystemEngine.RunConsoleTool("gpupdate.exe", new[] { "/force" }, "GPUpdate"), false, 215));
             wp.Children.Add(MakeBtn(L("💻 Remote Desktop (mstsc)", "💻 سطح المكتب البعيد (RDP)"), L("Opens Remote Desktop Connection", "يفتح أداة الاتصال عن بُعد"), "safe",
                 () => SystemEngine.RunTool("mstsc.exe"), false, 210));
             wp.Children.Add(MakeBtn(L("🌐 Active Connections", "🌐 الاتصالات النشطة (netstat)"), L("Opens Security Audit active connections view", "يعرض الاتصالات النشطة واسم كل عملية"), "safe",
@@ -181,17 +178,17 @@ namespace MouAlaCare
             row.Children.Add(MakeBtn(L("📡 Ping -t", "📡 Ping مستمر"), L("Opens continuous ping -t in CMD", "يفتح Ping مستمر في CMD"), "safe", () =>
             {
                 if (!ValidateHost(out string h)) return;
-                SystemEngine.RunCmd("ping -t " + h, "Ping " + h);
+                SystemEngine.RunConsoleTool("ping.exe", new[] { "-t", h }, "Ping " + h);
             }, false, 145));
 
             row.Children.Add(MakeBtn("PathPing", L("Analyze per-hop packet loss", "تحليل فقد الحزم عبر المسار"), "safe", () =>
             {
                 if (!ValidateHost(out string h)) return;
-                SystemEngine.RunCmd("pathping -n " + h, "PathPing " + h);
+                SystemEngine.RunConsoleTool("pathping.exe", new[] { "-n", h }, "PathPing " + h);
             }, false, 120));
 
             row.Children.Add(MakeBtn(L("ARP & MAC", "جدول ARP"), L("Show local ARP table & MACs", "عرض جدول الأجهزة المحلية"), "safe",
-                () => SystemEngine.RunCmd("arp -a & echo. & getmac /v", "ARP & MAC"), false, 125));
+                () => SystemEngine.RunConsoleTools(new[] { ("arp.exe", new[] { "-a" }), ("getmac.exe", new[] { "/v" }) }, "ARP & MAC"), false, 125));
 
             portStack.Children.Add(row);
             portStack.Children.Add(outBox);
@@ -201,7 +198,7 @@ namespace MouAlaCare
             return sp;
         }
 
-        private void ApplyDns(string p1, string p2, string selectedAdapter = null)
+        private async Task ApplyDnsAsync(string p1, string p2, string selectedAdapter = null)
         {
             // Defense in depth: DNS values must be literal IP addresses, never PowerShell fragments.
             if (!System.Net.IPAddress.TryParse(p1, out _) || !System.Net.IPAddress.TryParse(p2, out _))
@@ -215,11 +212,62 @@ namespace MouAlaCare
                 : L($"Set all active adapters DNS to {p1}, {p2}?", $"تغيير DNS على جميع الكروت النشطة إلى {p1}, {p2}؟");
             if (!Confirm(prompt)) return;
 
-            string ps = useSingle
-                ? $"Set-DnsClientServerAddress -InterfaceAlias '{selectedAdapter.Replace("'", "''")}' -ServerAddresses @('{p1}','{p2}'); ipconfig /flushdns; Write-Host 'DNS Updated on {selectedAdapter.Replace("'", "''")}!' -ForegroundColor Green"
-                : $"Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object {{ Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses @('{p1}','{p2}') }}; ipconfig /flushdns; Write-Host 'DNS Updated!' -ForegroundColor Green";
-            SystemEngine.RunPowerShell(ps, "Set DNS");
-            Log($"DNS updated to {p1}, {p2}" + (useSingle ? $" on {selectedAdapter}" : " on all Up adapters"));
+            string adapterPart = useSingle
+                ? $"Set-DnsClientServerAddress -InterfaceAlias '{selectedAdapter.Replace("'", "''")}' -ServerAddresses @('{p1}','{p2}') -ErrorAction Stop"
+                : $"$adapters = @(Get-NetAdapter | Where-Object Status -eq 'Up'); if ($adapters.Count -eq 0) {{ throw 'No active network adapters found.' }}; foreach ($adapter in $adapters) {{ Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses @('{p1}','{p2}') -ErrorAction Stop }}";
+            string ps =
+                "$ErrorActionPreference = 'Stop'" + Environment.NewLine +
+                "try {" + Environment.NewLine +
+                adapterPart + Environment.NewLine +
+                "& \"$env:WINDIR\\System32\\ipconfig.exe\" /flushdns | Out-Null" + Environment.NewLine +
+                "if ($LASTEXITCODE -ne 0) { throw \"ipconfig /flushdns failed with exit code $LASTEXITCODE\" }" + Environment.NewLine +
+                "Write-Output 'DNS_OK'" + Environment.NewLine +
+                "} catch { Write-Error $_; exit 1 }";
+
+            var res = await RunWithLoadingAsync(
+                L("Applying DNS settings...", "جارٍ تطبيق إعدادات DNS..."),
+                () => Task.Run(() => SystemEngine.RunHiddenPowerShellScript(ps, 30000)));
+            bool ok = res.ExitCode == 0 && (res.StdOut ?? "").Contains("DNS_OK");
+            if (ok)
+            {
+                string msg = L($"DNS updated to {p1}, {p2}" + (useSingle ? $" on {selectedAdapter}." : " on all active adapters."),
+                               $"تم تحديث DNS إلى {p1}، {p2}" + (useSingle ? $" على {selectedAdapter}." : " على جميع الكروت النشطة."));
+                Log(msg);
+                ShowToast(msg);
+            }
+            else
+            {
+                string detail = !string.IsNullOrWhiteSpace(res.StdErr) ? res.StdErr.Trim() : (res.StdOut ?? "").Trim();
+                string msg = L("Failed to update DNS. ", "فشل تحديث DNS. ") + detail;
+                Log(msg);
+                ShowToast(msg, isError: true, durationMs: 6000);
+            }
+        }
+
+        private async Task ResetDnsAsync(string selectedAdapter = null)
+        {
+            bool useSingle = !string.IsNullOrWhiteSpace(selectedAdapter) && ItEngineerEngine.IsSafeAdapterName(selectedAdapter);
+            string adapterPart = useSingle
+                ? $"Set-DnsClientServerAddress -InterfaceAlias '{selectedAdapter.Replace("'", "''")}' -ResetServerAddresses -ErrorAction Stop"
+                : "$adapters = @(Get-NetAdapter | Where-Object Status -eq 'Up'); if ($adapters.Count -eq 0) { throw 'No active network adapters found.' }; foreach ($adapter in $adapters) { Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ResetServerAddresses -ErrorAction Stop }";
+            string ps =
+                "$ErrorActionPreference = 'Stop'" + Environment.NewLine +
+                "try {" + Environment.NewLine +
+                adapterPart + Environment.NewLine +
+                "& \"$env:WINDIR\\System32\\ipconfig.exe\" /flushdns | Out-Null" + Environment.NewLine +
+                "if ($LASTEXITCODE -ne 0) { throw \"ipconfig /flushdns failed with exit code $LASTEXITCODE\" }" + Environment.NewLine +
+                "Write-Output 'DNS_OK'" + Environment.NewLine +
+                "} catch { Write-Error $_; exit 1 }";
+
+            var res = await RunWithLoadingAsync(
+                L("Resetting DNS to DHCP...", "جارٍ إعادة DNS إلى DHCP..."),
+                () => Task.Run(() => SystemEngine.RunHiddenPowerShellScript(ps, 30000)));
+            bool ok = res.ExitCode == 0 && (res.StdOut ?? "").Contains("DNS_OK");
+            string msg = ok
+                ? L("DNS reset to DHCP.", "تمت إعادة DNS إلى الوضع التلقائي DHCP.")
+                : L("Failed to reset DNS. ", "فشل إعادة DNS. ") + (!string.IsNullOrWhiteSpace(res.StdErr) ? res.StdErr.Trim() : (res.StdOut ?? "").Trim());
+            Log(msg);
+            ShowToast(msg, isError: !ok, durationMs: ok ? 3500 : 6000);
         }
         #endregion
 
@@ -231,7 +279,7 @@ namespace MouAlaCare
 
             var wp = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
             wp.Children.Add(MakeBtn(L("🛡 Windows Security", "🛡 تطبيق أمان ويندوز"), L("Opens Windows Security app", "يفتح أمان ويندوز"), "safe", () => SystemEngine.RunTool("windowsdefender:"), true, 200));
-            wp.Children.Add(MakeBtn(L("Update Defender Sigs", "تحديث تعريفات الفيروسات"), L("Updates Microsoft Defender definitions", "يحدّث قاعدة بيانات Defender"), "safe", () => SystemEngine.RunPowerShell("Update-MpSignature; Write-Host 'Definitions updated!' -ForegroundColor Green", "Defender Update"), false, 210));
+            wp.Children.Add(MakeBtn(L("Update Defender Sigs", "تحديث تعريفات الفيروسات"), L("Updates Microsoft Defender definitions", "يحدّث قاعدة بيانات Defender"), "safe", () => SystemEngine.RunPowerShell("try { Update-MpSignature -ErrorAction Stop; Write-Host 'Definitions updated!' -ForegroundColor Green } catch { Write-Host ('Failed to update definitions: ' + $_.Exception.Message) -ForegroundColor Red }", "Defender Update"), false, 210));
             wp.Children.Add(MakeBtn(L("Defender Quick Scan", "فحص سريع للفيروسات"), L("Starts Defender Quick Scan", "يبدأ فحصاً سريعاً عبر Defender"), "confirm", () => { if (Confirm(L("Start Defender Quick Scan?", "بدء فحص سريع؟"))) SystemEngine.RunPowerShell("Start-MpScan -ScanType QuickScan", "Defender Scan"); }, false, 200));
             wp.Children.Add(MakeBtn(L("Firewall Console (wf.msc)", "الجدار الناري المتقدم"), L("Opens wf.msc", "يفتح الجدار الناري المتقدم"), "safe", () => SystemEngine.RunTool("wf.msc"), false, 210));
             sp.Children.Add(wp);

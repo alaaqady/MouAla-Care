@@ -40,6 +40,15 @@ namespace MouAlaCare.Services
             @"\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector"
         };
 
+        private static void EnsureProcessSuccess((int ExitCode, string StdOut, string StdErr) result, string action)
+        {
+            if (result.ExitCode != 0)
+            {
+                string detail = string.IsNullOrWhiteSpace(result.StdErr) ? result.StdOut : result.StdErr;
+                throw new InvalidOperationException($"Failed to {action} (exit code {result.ExitCode}). {detail}".Trim());
+            }
+        }
+
         public static List<TweakItem> GetCatalog(bool arabic, bool refreshStates = true)
         {
             string L(string en, string ar) => arabic ? ar : en;
@@ -245,7 +254,7 @@ namespace MouAlaCare.Services
                         return ReadDword(Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled") == 0;
                     case "ultimate_power":
                     {
-                        var res = SystemEngine.RunHidden("powercfg.exe", "/getactivescheme", 5000);
+                        var res = SystemEngine.RunHiddenArgs("powercfg.exe", new[] { "/getactivescheme" }, 5000);
                         return (res.StdOut ?? "").IndexOf("Ultimate Performance", StringComparison.OrdinalIgnoreCase) >= 0;
                     }
                     case "prefer_ipv4":
@@ -291,11 +300,11 @@ namespace MouAlaCare.Services
                         SetDword(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\DataCollection", "AllowTelemetry", 0);
                         SetDword(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection", "AllowTelemetry", 0);
                         SetDword(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\DataCollection", "DoNotShowFeedbackNotifications", 1);
-                        SystemEngine.RunHidden("sc.exe", "config DiagTrack start= disabled", 8000);
-                        SystemEngine.RunHidden("sc.exe", "stop DiagTrack", 8000);
-                        SystemEngine.RunHidden("sc.exe", "config dmwappushservice start= disabled", 8000);
+                        EnsureProcessSuccess(SystemEngine.RunHiddenArgs("sc.exe", new[] { "config", "DiagTrack", "start=", "disabled" }, 8000), "configure DiagTrack");
+                        SystemEngine.RunHiddenArgs("sc.exe", new[] { "stop", "DiagTrack" }, 8000);
+                        EnsureProcessSuccess(SystemEngine.RunHiddenArgs("sc.exe", new[] { "config", "dmwappushservice", "start=", "disabled" }, 8000), "configure dmwappushservice");
                         foreach (var task in TelemetryTasks)
-                            SystemEngine.RunHidden("schtasks.exe", $"/Change /TN \"{task}\" /Disable", 5000);
+                            SystemEngine.RunHiddenArgs("schtasks.exe", new[] { "/Change", "/TN", task, "/Disable" }, 5000);
                         break;
 
                     case "activity_history":
@@ -339,7 +348,7 @@ namespace MouAlaCare.Services
                     case "services_manual":
                         BackupNonEssentialServicesIfNeeded();
                         foreach (var svc in NonEssentialServices)
-                            SystemEngine.RunHidden("sc.exe", $"config {svc} start= demand", 5000);
+                            SystemEngine.RunHiddenArgs("sc.exe", new[] { "config", svc, "start=", "demand" }, 5000);
                         break;
 
                     case "gamedvr":
@@ -354,16 +363,17 @@ namespace MouAlaCare.Services
                         break;
 
                     case "hibernation":
-                        SystemEngine.RunHidden("powercfg.exe", "-h off", 10000);
+                        EnsureProcessSuccess(SystemEngine.RunHiddenArgs("powercfg.exe", new[] { "-h", "off" }, 10000), "disable hibernation");
                         break;
 
                     case "ultimate_power":
                     {
-                        var dup = SystemEngine.RunHidden("powercfg.exe", "-duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61", 10000);
+                        var dup = SystemEngine.RunHiddenArgs("powercfg.exe", new[] { "-duplicatescheme", "e9a42b02-d5df-448d-aa00-03f14749eb61" }, 10000);
+                        EnsureProcessSuccess(dup, "create Ultimate Performance scheme");
                         // Extract GUID from output or fallback to known GUID
                         var match = System.Text.RegularExpressions.Regex.Match(dup.StdOut ?? "", @"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
                         string guid = match.Success ? match.Value : "e9a42b02-d5df-448d-aa00-03f14749eb61";
-                        SystemEngine.RunHidden("powercfg.exe", $"-setactive {guid}", 8000);
+                        EnsureProcessSuccess(SystemEngine.RunHiddenArgs("powercfg.exe", new[] { "-setactive", guid }, 8000), "activate Ultimate Performance");
                         break;
                     }
 
@@ -436,10 +446,10 @@ namespace MouAlaCare.Services
                         DeleteValue(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\DataCollection", "AllowTelemetry");
                         DeleteValue(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection", "AllowTelemetry");
                         DeleteValue(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\DataCollection", "DoNotShowFeedbackNotifications");
-                        SystemEngine.RunHidden("sc.exe", "config DiagTrack start= auto", 8000);
-                        SystemEngine.RunHidden("sc.exe", "config dmwappushservice start= demand", 8000);
+                        EnsureProcessSuccess(SystemEngine.RunHiddenArgs("sc.exe", new[] { "config", "DiagTrack", "start=", "auto" }, 8000), "restore DiagTrack");
+                        EnsureProcessSuccess(SystemEngine.RunHiddenArgs("sc.exe", new[] { "config", "dmwappushservice", "start=", "demand" }, 8000), "restore dmwappushservice");
                         foreach (var task in TelemetryTasks)
-                            SystemEngine.RunHidden("schtasks.exe", $"/Change /TN \"{task}\" /Enable", 5000);
+                            SystemEngine.RunHiddenArgs("schtasks.exe", new[] { "/Change", "/TN", task, "/Enable" }, 5000);
                         break;
 
                     case "activity_history":
@@ -494,12 +504,12 @@ namespace MouAlaCare.Services
                         break;
 
                     case "hibernation":
-                        SystemEngine.RunHidden("powercfg.exe", "-h on", 10000);
+                        EnsureProcessSuccess(SystemEngine.RunHiddenArgs("powercfg.exe", new[] { "-h", "on" }, 10000), "enable hibernation");
                         break;
 
                     case "ultimate_power":
                         // Balanced plan standard GUID
-                        SystemEngine.RunHidden("powercfg.exe", "-setactive 381b4222-f694-41f0-9685-ff5bb260df2e", 8000);
+                        EnsureProcessSuccess(SystemEngine.RunHiddenArgs("powercfg.exe", new[] { "-setactive", "381b4222-f694-41f0-9685-ff5bb260df2e" }, 8000), "restore Balanced power plan");
                         break;
 
                     case "prefer_ipv4":
@@ -560,20 +570,6 @@ namespace MouAlaCare.Services
             }
         }
 
-        public static void RestartExplorer()
-        {
-            try
-            {
-                foreach (var p in Process.GetProcessesByName("explorer"))
-                {
-                    try { p.Kill(); p.WaitForExit(3000); } catch { }
-                    finally { try { p.Dispose(); } catch { } }
-                }
-            }
-            catch { }
-            SystemEngine.RunTool("explorer.exe");
-        }
-
         private static int? ReadDword(RegistryKey root, string subKey, string name)
         {
             using (var k = root.OpenSubKey(subKey))
@@ -618,7 +614,21 @@ namespace MouAlaCare.Services
             ["RemoteRegistry"]   = "disabled"
         };
 
-        private static string GetServicesBackupPath() => Path.Combine(SystemEngine.GetDataDirectory(), "services_backup.json");
+        private static readonly HashSet<string> AllowedServiceStartModes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "auto",
+            "delayed-auto",
+            "demand",
+            "disabled"
+        };
+
+        // SECURITY (v9.4.0): Prevent sc.exe argument injection (e.g. injected binPath=) from tampered backup files
+        public static bool IsAllowedServiceStartMode(string mode)
+        {
+            return !string.IsNullOrWhiteSpace(mode) && AllowedServiceStartModes.Contains(mode.Trim());
+        }
+
+        private static string GetServicesBackupPath() => Path.Combine(SystemEngine.GetProtectedDirectory(), "services_backup.json");
 
         private static void BackupNonEssentialServicesIfNeeded()
         {
@@ -653,22 +663,30 @@ namespace MouAlaCare.Services
             try
             {
                 string path = GetServicesBackupPath();
-                if (File.Exists(path))
+                if (!File.Exists(path))
+                {
+                    // Legacy fallback (read-only) — every value is still strictly allowlist-validated below
+                    string legacy = Path.Combine(SystemEngine.GetDataDirectory(), "services_backup.json");
+                    if (File.Exists(legacy) && !SystemEngine.IsReparsePoint(legacy)) path = legacy;
+                }
+                if (File.Exists(path) && !SystemEngine.IsReparsePoint(path))
                     saved = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path));
             }
             catch { }
 
             foreach (var svc in NonEssentialServices)
             {
+                if (!ItEngineerEngine.IsSafeServiceName(svc)) continue;
+
                 string mode = null;
-                if (saved != null && saved.TryGetValue(svc, out var orig) && !string.IsNullOrWhiteSpace(orig))
-                    mode = orig;
-                else if (DefaultServiceStartModes.TryGetValue(svc, out var def))
+                if (saved != null && saved.TryGetValue(svc, out var orig) && IsAllowedServiceStartMode(orig))
+                    mode = orig.Trim().ToLowerInvariant();
+                else if (DefaultServiceStartModes.TryGetValue(svc, out var def) && IsAllowedServiceStartMode(def))
                     mode = def;
                 else
                     mode = "demand";
 
-                SystemEngine.RunHidden("sc.exe", $"config {svc} start= {mode}", 5000);
+                SystemEngine.RunHiddenArgs("sc.exe", new[] { "config", svc, "start=", mode }, 5000);
             }
         }
 

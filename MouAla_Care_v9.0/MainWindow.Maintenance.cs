@@ -168,9 +168,9 @@ namespace MouAlaCare
                 var win = new Window { Title = L("Smart Diagnostics & Crash Analyzer", "التشخيص الذكي ومحلل الأعطال"), Width = 1180, Height = 560, MinWidth = 900, MinHeight = 420, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = this, FlowDirection = this.FlowDirection, Background = (Brush)FindResource("CardBrush"), Content = host };
                 win.ShowDialog();
             }, false, 200));
-            extraWp.Children.Add(MakeBtn(L("Boot Config (bcdedit)", "فحص الإقلاع bcdedit"), L("Inspects Boot Manager entries (read-only)", "يعرض إعدادات مدير الإقلاع"), "safe", () => SystemEngine.RunCmd("bcdedit /enum", "BCD Config"), false, 195));
-            extraWp.Children.Add(MakeBtn(L("WinRE Status (reagentc)", "حالة الاسترداد WinRE"), L("Checks Windows Recovery Environment status", "يفحص حالة بيئة الاسترداد"), "safe", () => SystemEngine.RunCmd("reagentc /info", "WinRE"), false, 200));
-            extraWp.Children.Add(MakeBtn(L("Sync Time (w32tm)", "مزامنة وقت النظام"), L("Forces Windows Time resync", "مزامنة الساعة فوراً"), "confirm", () => { if (Confirm(L("Resync Windows time?", "مزامنة الوقت الآن؟"))) SystemEngine.RunCmd("w32tm /resync /force", "Time Sync"); }, false, 180));
+            extraWp.Children.Add(MakeBtn(L("Boot Config (bcdedit)", "فحص الإقلاع bcdedit"), L("Inspects Boot Manager entries (read-only)", "يعرض إعدادات مدير الإقلاع"), "safe", () => SystemEngine.RunConsoleTool("bcdedit.exe", new[] { "/enum" }, "BCD Config"), false, 195));
+            extraWp.Children.Add(MakeBtn(L("WinRE Status (reagentc)", "حالة الاسترداد WinRE"), L("Checks Windows Recovery Environment status", "يفحص حالة بيئة الاسترداد"), "safe", () => SystemEngine.RunConsoleTool("reagentc.exe", new[] { "/info" }, "WinRE"), false, 200));
+            extraWp.Children.Add(MakeBtn(L("Sync Time (w32tm)", "مزامنة وقت النظام"), L("Forces Windows Time resync", "مزامنة الساعة فوراً"), "confirm", () => { if (Confirm(L("Resync Windows time?", "مزامنة الوقت الآن؟"))) SystemEngine.RunConsoleTool("w32tm.exe", new[] { "/resync", "/force" }, "Time Sync"); }, false, 180));
             extraWp.Children.Add(MakeBtn(L("Malware Removal (MRT)", "إزالة البرامج الضارة MRT"), L("Launches Microsoft MRT", "يشغّل أداة مايكروسوفت MRT"), "safe", () => SystemEngine.RunTool("mrt.exe"), false, 205));
             extraWp.Children.Add(MakeBtn(L("Windows Update", "تحديث ويندوز"), L("Opens Windows Update settings", "يفتح إعدادات تحديث ويندوز"), "safe", () => SystemEngine.RunTool("ms-settings:windowsupdate"), false, 170));
             sp.Children.Add(extraWp);
@@ -321,17 +321,19 @@ namespace MouAlaCare
             AppendRepairLine($"=== START: {desc} ===");
             Log(L("Started live visual repair: ", "بدأ الإصلاح المرئي الحي: ") + desc);
 
+            var failures = new System.Collections.Generic.List<string>();
             try
             {
                 if (mode == "dism" || mode == "full")
                 {
                     SetRepairProgressUi(2, L("Step 1: Running DISM RestoreHealth...", "المرحلة 1: تشغيل DISM RestoreHealth..."));
                     int code = await MaintenanceEngine.RunLiveCommandAsync(
-                        "dism.exe", "/Online /Cleanup-Image /RestoreHealth", false,
+                        "dism.exe", new[] { "/Online", "/Cleanup-Image", "/RestoreHealth" }, false,
                         line => AppendRepairLine(line),
                         pct => SetRepairProgressUi(mode == "full" ? pct * 0.5 : pct, L($"DISM RestoreHealth: {pct:N0}%", $"تقدم DISM RestoreHealth: {pct:N0}%")),
                         ct);
                     AppendRepairLine($"--- DISM finished (Exit Code: {code}) ---");
+                    if (code != 0) failures.Add($"DISM exit code {code}");
                 }
 
                 if ((mode == "sfc" || mode == "full") && !ct.IsCancellationRequested)
@@ -339,16 +341,28 @@ namespace MouAlaCare
                     double basePct = mode == "full" ? 50 : 0;
                     SetRepairProgressUi(basePct, L("Running SFC /scannow...", "جارٍ تشغيل SFC /scannow..."));
                     int code = await MaintenanceEngine.RunLiveCommandAsync(
-                        "sfc.exe", "/scannow", true,
+                        "sfc.exe", new[] { "/scannow" }, true,
                         line => AppendRepairLine(line),
                         pct => SetRepairProgressUi(mode == "full" ? 50 + (pct * 0.5) : pct, L($"SFC /scannow: {pct:N0}%", $"تقدم SFC /scannow: {pct:N0}%")),
                         ct);
                     AppendRepairLine($"--- SFC finished (Exit Code: {code}) ---");
+                    if (code != 0) failures.Add($"SFC exit code {code}");
                 }
 
-                SetRepairProgressUi(100, L("✔ Repair completed successfully!", "✔ اكتملت عملية الإصلاح بنجاح!"));
-                AppendRepairLine("=== ALL REPAIR TASKS COMPLETED ===");
-                Log(L("Live repair finished: ", "اكتمل الإصلاح المرئي: ") + desc);
+                if (failures.Count == 0)
+                {
+                    SetRepairProgressUi(100, L("✔ Repair completed successfully!", "✔ اكتملت عملية الإصلاح بنجاح!"));
+                    AppendRepairLine("=== ALL REPAIR TASKS COMPLETED ===");
+                    Log(L("Live repair finished: ", "اكتمل الإصلاح المرئي: ") + desc);
+                }
+                else
+                {
+                    string failureText = string.Join(", ", failures);
+                    SetRepairProgressUi(_repairProgress, L($"✖ Repair finished with errors: {failureText}", $"✖ انتهى الإصلاح مع أخطاء: {failureText}"));
+                    AppendRepairLine("=== REPAIR FINISHED WITH ERRORS: " + failureText + " ===");
+                    Log(L("Live repair finished with errors: ", "انتهى الإصلاح المرئي مع أخطاء: ") + failureText);
+                    ShowToast(L($"Repair finished with errors: {failureText}", $"انتهى الإصلاح مع أخطاء: {failureText}"), isError: true, durationMs: 6000);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -405,12 +419,13 @@ namespace MouAlaCare
             {
                 var sel = cats.Where(x => x.IsChecked).ToList();
                 if (sel.Count == 0) { MessageBox.Show(L("Select at least one category.", "اختر فئة واحدة على الأقل."), "MouAla Care"); return; }
-                if (!Confirm(L($"Clean {sel.Count} selected category(ies)?", $"تنظيف {sel.Count} فئة محددة؟"))) return;
+                if (!Confirm(L($"Clean {sel.Count} selected category(ies)? Temporary/cache files newer than 24 hours are preserved.", $"تنظيف {sel.Count} فئة محددة؟ سيتم الحفاظ على الملفات المؤقتة وملفات الكاش الأحدث من 24 ساعة."))) return;
                 double freed = 0;
                 await Task.Run(() =>
                 {
                     foreach (var c in sel) freed += SystemEngine.CleanCategory(c);
-                    foreach (var c in cats) { c.Bytes = SystemEngine.MeasureCategoryBytes(c); c.SizeText = SystemEngine.FormatBytes(c.Bytes); }
+                    // Re-measure only cleaned categories; untouched categories keep their scanned size.
+                    foreach (var c in sel) { c.Bytes = SystemEngine.MeasureCategoryBytes(c); c.SizeText = SystemEngine.FormatBytes(c.Bytes); }
                 });
                 grid.Items.Refresh();
                 string msg = L("Freed: ", "المساحة المحررة: ") + SystemEngine.FormatBytes(freed);
@@ -447,18 +462,18 @@ namespace MouAlaCare
             _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Errors", "الأخطاء"), Binding = new System.Windows.Data.Binding("ErrorsText"), Width = 75 });
             _smartDisksGrid.Columns.Add(new DataGridTextColumn { Header = L("Source", "المصدر"), Binding = new System.Windows.Data.Binding("Source"), Width = 105 });
 
-            async Task ReloadSmartAsync()
+            async Task ReloadSmartAsync(bool forceRefresh = false)
             {
                 bool ar = _settings.IsArabic;
                 hdr.Text = L("◍ Real SMART Disk Health (Scanning...)", "◍ فحص صحة الأقراص الحقيقي SMART (جارٍ الفحص...)");
-                var disks = await Task.Run(() => MaintenanceEngine.GetDiskSmartInfo(ar));
+                var disks = await Task.Run(() => MaintenanceEngine.GetDiskSmartInfo(ar, forceRefresh));
                 if (_smartDisksGrid != null) _smartDisksGrid.ItemsSource = disks;
                 hdr.Text = L($"◍ Real SMART Disk Health ({disks.Count} physical disk(s) — HVCI Compatible)", $"◍ فحص صحة الأقراص الحقيقي SMART ({disks.Count} قرص — متوافق مع HVCI)");
                 Log(L($"SMART scan complete: {disks.Count} physical disk(s).", $"اكتمل فحص SMART: {disks.Count} قرص."));
             }
 
             var topBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-            topBar.Children.Add(MakeBtn(L("↻ Refresh SMART Health", "↻ تحديث فحص SMART"), L("Reads real SSD/NVMe temperature, remaining life, power-on hours & errors", "يقرأ صحة وعمر وحرارة وأخطاء الأقراص مباشرة"), "safe", () => _ = ReloadSmartAsync(), true, 215));
+            topBar.Children.Add(MakeBtn(L("↻ Refresh SMART Health", "↻ تحديث فحص SMART"), L("Reads real SSD/NVMe temperature, remaining life, power-on hours & errors", "يقرأ صحة وعمر وحرارة وأخطاء الأقراص مباشرة"), "safe", () => _ = ReloadSmartAsync(forceRefresh: true), true, 215));
             topBar.Children.Add(MakeBtnAsync(L("🧪 Raw SMART Test", "🧪 اختبار SMART الخام"), L("Shows raw NVMe IOCTL / SATA WMI / Storage Reliability sensor output to verify accuracy", "يعرض قراءات الحساسات الخام (NVMe IOCTL و SATA WMI) للتحقق من دقة الأرقام"), "safe", async () =>
             {
                 bool ar = _settings.IsArabic;
@@ -499,8 +514,8 @@ namespace MouAlaCare
 
             sp.Children.Add(MakeSectionHeader(L("Storage & Encryption Tools", "أدوات الأقراص والتشفير")));
             var wp = new WrapPanel();
-            wp.Children.Add(MakeBtn(L("🔒 BitLocker Status", "🔒 حالة تشفير BitLocker"), L("Checks BitLocker status for all drives", "يعرض حالة التشفير لكل الأقراص"), "safe", () => SystemEngine.RunCmd("manage-bde -status", "BitLocker Status"), false, 200));
-            wp.Children.Add(MakeBtn(L("🕰 Shadow Copies", "🕰 نسخ الظل vssadmin"), L("Lists Volume Shadow Copies", "يعرض نسخ الظل ونقاط الاستعادة"), "safe", () => SystemEngine.RunCmd("vssadmin list shadows", "Shadow Copies"), false, 195));
+            wp.Children.Add(MakeBtn(L("🔒 BitLocker Status", "🔒 حالة تشفير BitLocker"), L("Checks BitLocker status for all drives", "يعرض حالة التشفير لكل الأقراص"), "safe", () => SystemEngine.RunConsoleTool("manage-bde.exe", new[] { "-status" }, "BitLocker Status"), false, 200));
+            wp.Children.Add(MakeBtn(L("🕰 Shadow Copies", "🕰 نسخ الظل vssadmin"), L("Lists Volume Shadow Copies", "يعرض نسخ الظل ونقاط الاستعادة"), "safe", () => SystemEngine.RunConsoleTool("vssadmin.exe", new[] { "list", "shadows" }, "Shadow Copies"), false, 195));
             wp.Children.Add(MakeBtn(L("⚡ Optimize Selected Disk", "⚡ تحسين القرص المحدد (TRIM)"), L("Runs TRIM (SSD/NVMe) or Defrag (HDD) on all partitions of the selected disk", "يشغّل التحسين (TRIM للـ SSD أو إلغاء التجزئة للـ HDD) على أقسام الهارد المحدد في الجدول"), "confirm", () =>
             {
                 if (_smartDisksGrid?.SelectedItem is MouAlaCare.Models.DiskSmartRow sel)
@@ -510,14 +525,29 @@ namespace MouAlaCare
                         MessageBox.Show(L($"'{sel.Model}' has no mounted drive letter (e.g. C:, D:) to optimize.", $"القرص '{sel.Model}' لا يحتوي على حرف قسم ظاهر (مثل C: أو D:) لتحسينه."), "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Warning);
                         return;
                     }
-                    bool isHdd = string.Equals(sel.MediaType, "HDD", StringComparison.OrdinalIgnoreCase);
-                    string modeFlag = isHdd ? "/D" : "/O";
-                    string modeLabelEn = isHdd ? "Defragmentation (/D)" : "SSD/NVMe TRIM Optimize (/O)";
-                    string modeLabelAr = isHdd ? "إلغاء التجزئة للقرص الميكانيكي (/D)" : "تحسين TRIM لقرص SSD/NVMe (/O)";
-                    if (Confirm(L($"Run {modeLabelEn} on {sel.Model} ({sel.DriveLetters}) now?", $"تشغيل {modeLabelAr} على القرص {sel.Model} ({sel.DriveLetters}) الآن؟")))
+                    var driveLetters = System.Text.RegularExpressions.Regex.Matches(sel.DriveLetters, @"[A-Za-z]:")
+                        .Cast<System.Text.RegularExpressions.Match>()
+                        .Select(m => m.Value.ToUpperInvariant())
+                        .Distinct()
+                        .ToArray();
+                    if (driveLetters.Length == 0)
                     {
-                        SystemEngine.RunConsoleTool("defrag.exe", new[] { sel.DriveLetters, modeFlag, "/U", "/V" }, $"Optimize {sel.DriveLetters}");
-                        Log($"Optimize ({modeFlag}) started for {sel.Model} ({sel.DriveLetters})");
+                        MessageBox.Show(L("No valid drive letter was found for the selected disk.", "لم يتم العثور على حرف قسم صالح للقرص المحدد."), "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+                    bool isHdd = string.Equals(sel.MediaType, "HDD", StringComparison.OrdinalIgnoreCase);
+                    bool isSsd = string.Equals(sel.MediaType, "SSD", StringComparison.OrdinalIgnoreCase)
+                                 || (sel.MediaType ?? "").IndexOf("NVMe", StringComparison.OrdinalIgnoreCase) >= 0;
+                    string modeFlag = isHdd ? "/D" : isSsd ? "/O" : "/A";
+                    string modeLabelEn = isHdd ? "Defragmentation (/D)" : isSsd ? "SSD/NVMe TRIM Optimize (/O)" : "Analysis only (/A) because media type is unknown";
+                    string modeLabelAr = isHdd ? "إلغاء التجزئة للقرص الميكانيكي (/D)" : isSsd ? "تحسين TRIM لقرص SSD/NVMe (/O)" : "تحليل فقط (/A) لأن نوع القرص غير معروف";
+                    if (Confirm(L($"Run {modeLabelEn} on {sel.Model} ({string.Join(" ", driveLetters)}) now?", $"تشغيل {modeLabelAr} على القرص {sel.Model} ({string.Join(" ", driveLetters)}) الآن؟")))
+                    {
+                        var commands = driveLetters
+                            .Select(letter => ("defrag.exe", new[] { letter, modeFlag, "/U", "/V" }))
+                            .ToArray();
+                        SystemEngine.RunConsoleTools(commands, $"Optimize {string.Join(" ", driveLetters)}");
+                        Log($"Optimize ({modeFlag}) started for {sel.Model} ({string.Join(" ", driveLetters)})");
                     }
                 }
                 else

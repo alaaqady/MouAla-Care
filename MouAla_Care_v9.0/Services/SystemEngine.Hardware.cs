@@ -82,6 +82,9 @@ namespace MouAlaCare.Services
         // PERF/CORRECTNESS: the 5-second telemetry poll and the health scan both sample CPU.
         // They share the previous-sample state, so access must be serialized or readings are wrong.
         private static readonly object _cpuLock = new object();
+        private static readonly object _gpuLock = new object();
+        private static double? _cachedGpuPct;
+        private static DateTime _lastGpuSampleUtc = DateTime.MinValue;
         private static readonly object _processCpuLock = new object();
         private static readonly Dictionary<int, (TimeSpan Cpu, long Stamp)> _processCpuSamples = new Dictionary<int, (TimeSpan, long)>();
 
@@ -111,28 +114,53 @@ namespace MouAlaCare.Services
 
         // GPU Engine counters are supplied by Windows on supported WDDM drivers.
         // Null means the driver/OS does not expose a usable counter; never fabricate a value.
-        public static double? ReadGpuUsagePercent()
+        public static double? ReadGpuUsagePercent(bool forceRefresh = false)
+        {
+            lock (_gpuLock)
+            {
+                if (!forceRefresh && (DateTime.UtcNow - _lastGpuSampleUtc).TotalSeconds < 20)
+                    return _cachedGpuPct;
+                _lastGpuSampleUtc = DateTime.UtcNow;
+                try
+                {
+                    // Task Manager reports the busiest GPU engine type. Sum instances within
+                    // each engine type (3D/Copy/Video/etc.), then take the maximum type total.
+                    var byEngineType = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                    using (var searcher = new ManagementObjectSearcher(
+                        @"root\cimv2", "SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine"))
+                    using (var results = searcher.Get())
+                    {
+                        foreach (ManagementObject item in results)
+                        {
+                            if (item["UtilizationPercentage"] == null) continue;
+                            double value = Convert.ToDouble(item["UtilizationPercentage"]);
+                            if (value < 0 || value > 1000) continue;
+                            string name = item["Name"]?.ToString() ?? "";
+                            string engineType = "unknown";
+                            int marker = name.IndexOf("engtype_", StringComparison.OrdinalIgnoreCase);
+                            if (marker >= 0)
+                                engineType = name.Substring(marker + "engtype_".Length);
+                            byEngineType.TryGetValue(engineType, out double current);
+                            byEngineType[engineType] = current + value;
+                        }
+                    }
+                    _cachedGpuPct = byEngineType.Count > 0
+                        ? (double?)Math.Max(0, Math.Min(100, byEngineType.Values.Max()))
+                        : null;
+                }
+                catch { _cachedGpuPct = null; }
+                return _cachedGpuPct;
+            }
+        }
+
+        private static bool RegistryKeyExists(string subKey)
         {
             try
             {
-                double total = 0;
-                bool found = false;
-                using (var searcher = new ManagementObjectSearcher(
-                    @"root\cimv2", "SELECT UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine"))
-                using (var results = searcher.Get())
-                {
-                    foreach (ManagementObject item in results)
-                    {
-                        if (item["UtilizationPercentage"] == null) continue;
-                        double value = Convert.ToDouble(item["UtilizationPercentage"]);
-                        if (value < 0 || value > 1000) continue;
-                        total += value;
-                        found = true;
-                    }
-                }
-                return found ? (double?)Math.Max(0, Math.Min(100, total)) : null;
+                using (var key = Registry.LocalMachine.OpenSubKey(subKey))
+                    return key != null;
             }
-            catch { return null; }
+            catch { return false; }
         }
 
         public static HardwareSnapshot SampleHardware()
@@ -244,8 +272,8 @@ namespace MouAlaCare.Services
                 });
             }
 
-            bool rebootPending = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending") != null
-                              || Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired") != null;
+            bool rebootPending = RegistryKeyExists(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending")
+                              || RegistryKeyExists(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired");
             if (rebootPending)
             {
                 score -= 6;

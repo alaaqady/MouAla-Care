@@ -15,6 +15,7 @@ namespace MouAlaCare
     {
         private PublicIpInfo _lastPublicIp;
         private List<VpnGateServerRow> _vpnGateServers = new List<VpnGateServerRow>();
+        private DateTime _lastVpnGateFetchUtc = DateTime.MinValue;
         private string _activeVpnCountryFilter = "ALL";
 
         #region SECTION 4C: TRUSTED VPN HUB (COUNTRY CHANGER + WIREGUARD FLAGS + WARP/PROTON/WIN VPN)
@@ -37,7 +38,7 @@ namespace MouAlaCare
 
             var vpnBadgeTxt = new TextBlock
             {
-                Text = L("Checking connection...", "جارٍ فحص حالة الاتصال..."),
+                Text = L("Public IP check is off until you click Refresh.", "فحص الـ IP العام متوقف حتى تضغط تحديث."),
                 Foreground = (Brush)FindResource("AccentBrush"),
                 FontSize = 13.5,
                 FontWeight = FontWeights.Bold,
@@ -96,7 +97,7 @@ namespace MouAlaCare
                     await ReloadWinVpnAsync();
                     await RefreshIpAsync();
                 }, false, 295));
-            ipBtns.Children.Add(MakeBtnAsync(L("↻ Refresh IP & Location", "↻ تحديث الموقع والـ IP"), L("Checks current public IP, country, ISP & active VPN adapters", "يفحص الـ IP العام والدولة ومزود الخدمة وكروت الـ VPN النشطة"), "safe", () => RefreshIpAsync(), true, 195));
+            ipBtns.Children.Add(MakeBtnAsync(L("↻ Refresh IP & Location", "↻ تحديث الموقع والـ IP"), L("Contacts ipwho.is (fallback api.ipify.org) to check public IP, country, ISP & active VPN adapters", "يتصل بخدمة ipwho.is (واحتياطياً api.ipify.org) لفحص الـ IP العام والدولة ومزود الخدمة وكروت الـ VPN"), "safe", () => RefreshIpAsync(), true, 195));
             ipBtns.Children.Add(MakeBtn(L("📋 Copy Public IP", "📋 نسخ الـ IP العام"), L("Copies your current public IP to clipboard", "ينسخ عنوان IP العام للحافظة"), "safe", () =>
             {
                 if (_lastPublicIp != null && _lastPublicIp.Success && !string.IsNullOrEmpty(_lastPublicIp.Ip))
@@ -216,6 +217,7 @@ namespace MouAlaCare
                     return;
                 }
                 _vpnGateServers = res.Servers;
+                _lastVpnGateFetchUtc = DateTime.UtcNow;
                 BuildCountryPills();
                 ApplyVpnGateFilter();
                 Log(L($"Fetched {_vpnGateServers.Count} live VPN Gate servers.", $"تم جلب {_vpnGateServers.Count} سيرفر دولي من VPN Gate."));
@@ -231,6 +233,9 @@ namespace MouAlaCare
                 L("Automatically tries the fastest VPN Gate servers for the active country filter until one connects", "يجرّب تلقائياً أسرع سيرفرات VPN Gate حسب الدولة المختارة بالأعلى (أو الكل) حتى يتصل بأول سيرفر شغّال"),
                 "confirm", async () =>
                 {
+                    if (!Confirm(L("VPN Gate uses volunteer servers with a public L2TP pre-shared key and optional encryption. Do not use it for banking, sensitive passwords, or as a privacy guarantee. Continue?",
+                                   "يستخدم VPN Gate سيرفرات تطوعية مع مفتاح L2TP عام وتشفير اختياري. لا تستخدمه للبنوك أو كلمات المرور الحساسة ولا تعتبره ضماناً للخصوصية. هل تريد المتابعة؟")))
+                        return;
                     bool ar = _settings.IsArabic;
                     if (_vpnGateServers.Count == 0)
                     {
@@ -282,6 +287,9 @@ namespace MouAlaCare
                         ShowToast(L("Select a country server from the table first.", "اختر سيرفر دولة من الجدول أولاً."), isError: true);
                         return;
                     }
+                    if (!Confirm(L("VPN Gate uses volunteer servers with a public L2TP pre-shared key and optional encryption. Do not use it for banking, sensitive passwords, or as a privacy guarantee. Continue?",
+                                   "يستخدم VPN Gate سيرفرات تطوعية مع مفتاح L2TP عام وتشفير اختياري. لا تستخدمه للبنوك أو كلمات المرور الحساسة ولا تعتبره ضماناً للخصوصية. هل تريد المتابعة؟")))
+                        return;
                     bool ar = _settings.IsArabic;
                     var res = await RunWithLoadingAsync(
                         L($"Connecting to {row.CountryDisplay} ({row.Ip})...", $"جاري الاتصال بسيرفر {row.CountryDisplay} ({row.Ip})..."),
@@ -619,9 +627,18 @@ namespace MouAlaCare
             quickCard.Child = quickStack;
             sp.Children.Add(quickCard);
 
-            // Async initial probes (non-blocking)
-            _ = RefreshIpAsync();
-            _ = FetchServersAsync();
+            // Privacy: opening this page must not contact public-IP or VPN Gate services.
+            // Reuse a recent cached server list; otherwise wait for an explicit Fetch click.
+            if (_vpnGateServers.Count > 0 && (DateTime.UtcNow - _lastVpnGateFetchUtc).TotalSeconds < 90)
+            {
+                BuildCountryPills();
+                ApplyVpnGateFilter();
+            }
+            else
+            {
+                vgStatusTxt.Text = L("Server list not loaded. Click 'Fetch Live Servers' to contact vpngate.net.",
+                                     "لم يتم تحميل قائمة السيرفرات. اضغط 'جلب السيرفرات المتاحة' للاتصال بموقع vpngate.net.");
+            }
             _ = RefreshWarpAsync();
             _ = ReloadWgAsync();
             _ = ReloadWinVpnAsync();
@@ -642,7 +659,10 @@ namespace MouAlaCare
                 () => Task.Run(() => VpnEngine.DisconnectAllVpnsAndRestoreDirectNet(ar)));
 
             Log(res.Summary.Replace("\n", " | "));
-            ShowToast(L("All VPNs disconnected & direct network restored.", "تم فصل كل الـ VPN والعودة لنت الشركة بنجاح."), isError: !res.Success, durationMs: 4500);
+            ShowToast(res.Success
+                ? L("All VPNs disconnected & direct network restored.", "تم فصل كل الـ VPN والعودة لنت الشركة بنجاح.")
+                : L("VPN disconnect finished with warnings. Review the summary.", "انتهى فصل الـ VPN مع تحذيرات. راجع الملخص."),
+                isError: !res.Success, durationMs: 4500);
             MessageBox.Show(res.Summary, "MouAla Care", MessageBoxButton.OK, MessageBoxImage.Information);
             await Task.Delay(1000);
         }
@@ -650,6 +670,9 @@ namespace MouAlaCare
         
         private async Task ExecuteAutoConnectVpnGateAsync()
         {
+            if (!Confirm(L("VPN Gate uses volunteer servers with a public L2TP pre-shared key and optional encryption. Do not use it for banking, sensitive passwords, or as a privacy guarantee. Continue?",
+                           "يستخدم VPN Gate سيرفرات تطوعية مع مفتاح L2TP عام وتشفير اختياري. لا تستخدمه للبنوك أو كلمات المرور الحساسة ولا تعتبره ضماناً للخصوصية. هل تريد المتابعة؟")))
+                return;
             bool ar = _settings.IsArabic;
             var res = await RunWithLoadingAsync(
                 L("Fetching & auto-connecting to best VPN Gate server...", "جاري جلب السيرفرات والاتصال التلقائي بأفضل سيرفر VPN Gate..."),

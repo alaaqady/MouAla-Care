@@ -8,7 +8,6 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
-using System.Security.Principal;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.Win32;
@@ -112,73 +111,7 @@ namespace MouAlaCare.Services
             return info;
         }
 
-        // ====================================================================
-        // 1. PRINTERS & HARDENED SCAN FOLDER AUTOMATION (WITH UNDO)
-        // ====================================================================
-        public static (bool Success, string ShareUncPath, string Message) SetupAndShareScanFolder(bool useNeutralCPath, bool arabic)
-        {
-            try
-            {
-                string scanDir = useNeutralCPath
-                    ? @"C:\Scan"
-                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Scan");
-                Directory.CreateDirectory(scanDir);
-
-                // SECURITY: identities are referenced by SID so this works on every Windows language
-                // (account names are localized; a hard-coded "Everyone" can fail on non-English Windows).
-                string authUsers = SidToAccountName("S-1-5-11");   // Authenticated Users (no anonymous / guest)
-
-                // Remove the over-broad "Everyone" ACE that older builds of this tool left behind
-                SystemEngine.RunHidden("icacls.exe", $"\"{scanDir}\" /remove *S-1-1-0 /T /C /Q");
-
-                // NTFS: authenticated users may read, create files and create folders.
-                // They may NOT delete or modify existing files, and cannot change ACLs or ownership.
-                SystemEngine.RunHidden("icacls.exe", $"\"{scanDir}\" /grant *S-1-5-11:(OI)(CI)(RX,AD,WD) /T /C /Q");
-
-                // Share permission: Change for authenticated users only (ACL on NTFS is the real limit)
-                SystemEngine.RunHidden("net.exe", "share Scan /delete /y");
-                SystemEngine.RunHidden("net.exe", $"share \"Scan={scanDir}\" /GRANT:\"{authUsers},CHANGE\"");
-
-                // Enable File & Printer Sharing on Private & Domain profiles ONLY (never Public)
-                SystemEngine.RunHidden("netsh.exe", "advfirewall firewall set rule group=\"File and Printer Sharing\" profile=domain,private new enable=Yes");
-
-                try
-                {
-                    using (var wf = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\WIA\Scan"))
-                    {
-                        wf?.SetValue("DefaultFolder", scanDir, RegistryValueKind.String);
-                    }
-                }
-                catch { }
-
-                string unc = $@"\\{Environment.MachineName}\Scan";
-                string msg = arabic
-                    ? $"تم إنشاء مجلد السكانر ومشاركته للمستخدمين المصادَق عليهم فقط (قراءة وإضافة ملفات جديدة، بدون حذف أو تعديل الملفات الموجودة):\n\nالمسار المحلي: {scanDir}\nمسار الشبكة (SMB): {unc}\n\n(تم نسخ مسار الشبكة للحافظة تلقائياً)"
-                    : $"Scan folder created and shared for authenticated users only (read, add new files; no delete or overwrite of existing files):\n\nLocal Path: {scanDir}\nNetwork SMB Path: {unc}\n\n(UNC path copied to clipboard)";
-                return (true, unc, msg);
-            }
-            catch (Exception ex)
-            {
-                return (false, "", ex.Message);
-            }
-        }
-
-        // Translate a well-known SID to the account name of the current Windows language
-        private static string SidToAccountName(string sidString)
-        {
-            try { return new SecurityIdentifier(sidString).Translate(typeof(NTAccount)).Value; }
-            catch { return "Authenticated Users"; }
-        }
-
-        public static string UnshareScanFolder(bool arabic)
-        {
-            var res = SystemEngine.RunHidden("net.exe", "share Scan /delete /y");
-            return res.ExitCode == 0
-                ? (arabic ? "تم إلغاء مشاركة مجلد Scan من الشبكة بنجاح (الملفات المحلية ما زالت محفوظة)." : "Network share 'Scan' removed successfully (local files preserved).")
-                : (arabic ? "مشاركة Scan غير موجودة حالياً أو تم إلغاؤها مسبقاً." : "Share 'Scan' was not active or already removed.");
-        }
-
-        public static List<PrinterInfoRow> GetInstalledPrinters(bool arabic)
+public static List<PrinterInfoRow> GetInstalledPrinters(bool arabic)
         {
             var list = new List<PrinterInfoRow>();
             try
@@ -271,7 +204,7 @@ namespace MouAlaCare.Services
                 return (false, arabic ? "اسم الطابعة غير صالح." : "Invalid printer name.");
             try
             {
-                var res = SystemEngine.RunHidden("rundll32.exe", $"printui.dll,PrintUIEntry /y /n \"{printerName}\"");
+                var res = SystemEngine.RunHiddenArgs("rundll32.exe", new[] { "printui.dll,PrintUIEntry", "/y", "/n", printerName });
                 return (res.ExitCode == 0, arabic ? $"تم تعيين '{printerName}' كطابعة افتراضية." : $"Set '{printerName}' as default printer.");
             }
             catch (Exception ex) { return (false, ex.Message); }
@@ -280,7 +213,7 @@ namespace MouAlaCare.Services
         public static void PrintTestPage(string printerName)
         {
             if (!IsSafePrinterName(printerName)) return;
-            SystemEngine.RunHidden("rundll32.exe", $"printui.dll,PrintUIEntry /k /n \"{printerName}\"");
+            SystemEngine.RunHiddenArgs("rundll32.exe", new[] { "printui.dll,PrintUIEntry", "/k", "/n", printerName });
         }
 
         // Safe RPC fix for 0x0000011b / 0x00000709 / 0x00000040 (Private/Domain Firewall only)
@@ -296,29 +229,14 @@ namespace MouAlaCare.Services
                 k2?.SetValue("ForceKerberosForRpc", 0, RegistryValueKind.DWord);
             }
 
-            SystemEngine.RunHidden("netsh.exe", "advfirewall firewall set rule group=\"File and Printer Sharing\" profile=domain,private new enable=Yes");
-            SystemEngine.RunHidden("netsh.exe", "advfirewall firewall set rule group=\"Network Discovery\" profile=domain,private new enable=Yes");
-            SystemEngine.RunHidden("net.exe", "stop spooler");
-            SystemEngine.RunHidden("net.exe", "start spooler");
+            SystemEngine.RunHiddenArgs("netsh.exe", new[] { "advfirewall", "firewall", "set", "rule", "group=File and Printer Sharing", "profile=domain,private", "new", "enable=Yes" });
+            SystemEngine.RunHiddenArgs("netsh.exe", new[] { "advfirewall", "firewall", "set", "rule", "group=Network Discovery", "profile=domain,private", "new", "enable=Yes" });
+            SystemEngine.RunHiddenArgs("net.exe", new[] { "stop", "spooler" });
+            SystemEngine.RunHiddenArgs("net.exe", new[] { "start", "spooler" });
 
             return arabic
                 ? "تم تطبيق إعدادات RPC البديلة دون خفض خصوصية RPC، مع تفعيل قواعد المشاركة على الشبكات الخاصة والدومين فقط وإعادة تشغيل Print Spooler. قد لا يعالج ذلك كل بيئات الخطأ القديمة."
                 : "Applied alternative RPC settings without lowering RPC privacy; sharing firewall rules are scoped to Private/Domain profiles. Legacy environments may still require additional troubleshooting.";
-        }
-
-        // Explicit opt-in for legacy environments requiring non-admin PointAndPrint driver install
-        public static string RelaxPointAndPrintPolicy(bool arabic)
-        {
-            using (var k3 = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint"))
-            {
-                k3?.SetValue("RestrictDriverInstallationToAdministrators", 0, RegistryValueKind.DWord);
-            }
-            SystemEngine.RunHidden("net.exe", "stop spooler");
-            SystemEngine.RunHidden("net.exe", "start spooler");
-
-            return arabic
-                ? "تم السماح بتثبيت تعريفات الطابعات لغير المسؤولين (PointAndPrint = 0) وإعادة تشغيل Print Spooler. يمكنك التراجع في أي وقت بزر استعادة الإعدادات الأصلية."
-                : "Disabled PointAndPrint admin restriction (RestrictDriverInstallationToAdministrators = 0) and restarted Print Spooler. Use 'Restore Defaults (Undo)' anytime to revert.";
         }
 
         // Undo button: restores Microsoft default Print Spooler & PointAndPrint security
@@ -332,7 +250,18 @@ namespace MouAlaCare.Services
                 }
             }
             catch { }
-            try { Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Policies\Microsoft\Windows NT\Printers\RPC", false); } catch { }
+            try
+            {
+                // Remove only values MouAla Care may have set; do not delete an entire policy tree
+                // that could contain unrelated company/GPO settings.
+                using (var k2 = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows NT\Printers\RPC", true))
+                {
+                    k2?.DeleteValue("RpcUseNamedPipeProtocol", false);
+                    k2?.DeleteValue("RpcProtocols", false);
+                    k2?.DeleteValue("ForceKerberosForRpc", false);
+                }
+            }
+            catch { }
             try
             {
                 using (var k3 = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint", true))
@@ -342,8 +271,8 @@ namespace MouAlaCare.Services
             }
             catch { }
 
-            SystemEngine.RunHidden("net.exe", "stop spooler");
-            SystemEngine.RunHidden("net.exe", "start spooler");
+            SystemEngine.RunHiddenArgs("net.exe", new[] { "stop", "spooler" });
+            SystemEngine.RunHiddenArgs("net.exe", new[] { "start", "spooler" });
 
             return arabic
                 ? "تمت استعادة إعدادات أمان الطباعة الافتراضية من مايكروسوفت (حذف تعديلات RPC وPointAndPrint) وإعادة تشغيل Print Spooler بنجاح!"
@@ -352,7 +281,7 @@ namespace MouAlaCare.Services
 
         public static string ClearPrintSpoolerQueue(bool arabic)
         {
-            SystemEngine.RunHidden("net.exe", "stop spooler");
+            SystemEngine.RunHiddenArgs("net.exe", new[] { "stop", "spooler" });
             int deleted = 0;
             try
             {
@@ -368,7 +297,7 @@ namespace MouAlaCare.Services
             finally
             {
                 // Never leave the spooler stopped, even if deletion throws
-                SystemEngine.RunHidden("net.exe", "start spooler");
+                SystemEngine.RunHiddenArgs("net.exe", new[] { "start", "spooler" });
             }
             return arabic
                 ? $"تم مسح {deleted} ملف عالق في طابور الطباعة وإعادة تشغيل Print Spooler."
@@ -428,12 +357,12 @@ namespace MouAlaCare.Services
             if (enable)
             {
                 // Strictly allow RDP on Domain & Private profiles ONLY — keep Public blocked!
-                SystemEngine.RunHidden("netsh.exe", $"advfirewall firewall set rule group=\"Remote Desktop\" profile=domain,private new enable=Yes remoteip={RdpRemoteScope}");
-                SystemEngine.RunHidden("netsh.exe", "advfirewall firewall set rule group=\"Remote Desktop\" profile=public new enable=No");
+                SystemEngine.RunHiddenArgs("netsh.exe", new[] { "advfirewall", "firewall", "set", "rule", "group=Remote Desktop", "profile=domain,private", "new", "enable=Yes", "remoteip=" + RdpRemoteScope });
+                SystemEngine.RunHiddenArgs("netsh.exe", new[] { "advfirewall", "firewall", "set", "rule", "group=Remote Desktop", "profile=public", "new", "enable=No" });
             }
             else
             {
-                SystemEngine.RunHidden("netsh.exe", "advfirewall firewall set rule group=\"Remote Desktop\" new enable=No");
+                SystemEngine.RunHiddenArgs("netsh.exe", new[] { "advfirewall", "firewall", "set", "rule", "group=Remote Desktop", "new", "enable=No" });
             }
 
             return enable
@@ -472,33 +401,7 @@ namespace MouAlaCare.Services
             return sb.ToString();
         }
 
-        public static (bool Success, string FolderPath, string Message) CreateScanFolderOnly(bool arabic)
-        {
-            try
-            {
-                string scanDir = @"C:\Scan";
-                Directory.CreateDirectory(scanDir);
-                try
-                {
-                    using (var wf = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\WIA\Scan"))
-                    {
-                        wf?.SetValue("DefaultFolder", scanDir, RegistryValueKind.String);
-                    }
-                }
-                catch { }
-
-                string msg = arabic
-                    ? $"تم إنشاء مجلد السكانر المحلي بنجاح (بدون مشاركة شبكية):\n{scanDir}"
-                    : $"Local Scan folder created successfully (no network sharing):\n{scanDir}";
-                return (true, scanDir, msg);
-            }
-            catch (Exception ex)
-            {
-                return (false, "", ex.Message);
-            }
-        }
-
-        public static string FindWindowsFaxAndScanExe()
+public static string FindWindowsFaxAndScanExe()
         {
             string sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
             string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);

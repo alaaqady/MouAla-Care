@@ -1,3 +1,4 @@
+using System.IO;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -246,16 +247,16 @@ namespace MouAlaCare.Services
                             hasWear = true; wearRem = a173.Current; wearUsed = 100 - a173.Current;
                         }
 
-                        // Temperature: 194 (0xC2) or 190 (0xBE) — strictly 10..105 °C
+                        // Temperature: 194 (0xC2) or 190 (0xBE) — 1..105 °C (0 is treated as unsupported)
                         if (attrs.TryGetValue(194, out var a194))
                         {
                             int t = (int)(a194.RawVal & 0xFF);
-                            if (t >= 10 && t <= 105) m.TempC = t;
+                            if (t >= 1 && t <= 105) m.TempC = t;
                         }
                         else if (attrs.TryGetValue(190, out var a190))
                         {
                             int t = (int)(a190.RawVal & 0xFF);
-                            if (t >= 10 && t <= 105) m.TempC = t;
+                            if (t >= 1 && t <= 105) m.TempC = t;
                         }
 
                         // Power-On Hours: 9 (0x09) — guard against vendor-packed high bytes / bogus huge values
@@ -323,7 +324,27 @@ namespace MouAlaCare.Services
             return map;
         }
 
-        public static List<DiskSmartRow> GetDiskSmartInfo(bool arabic) => GetDiskSmartInfoCore(arabic, null);
+        private static readonly object _smartCacheLock = new object();
+        private static List<DiskSmartRow> _cachedSmartRows;
+        private static DateTime _lastSmartFetchUtc = DateTime.MinValue;
+        private static bool _lastSmartArabic;
+
+        public static List<DiskSmartRow> GetDiskSmartInfo(bool arabic, bool forceRefresh = false)
+        {
+            lock (_smartCacheLock)
+            {
+                if (!forceRefresh && _cachedSmartRows != null && _lastSmartArabic == arabic &&
+                    (DateTime.UtcNow - _lastSmartFetchUtc).TotalSeconds < 60)
+                {
+                    return _cachedSmartRows.ToList();
+                }
+                var fresh = GetDiskSmartInfoCore(arabic, null);
+                _cachedSmartRows = fresh;
+                _lastSmartArabic = arabic;
+                _lastSmartFetchUtc = DateTime.UtcNow;
+                return fresh.ToList();
+            }
+        }
 
         public static string GetSmartDiagnosticsReport(bool arabic)
         {
@@ -427,12 +448,12 @@ namespace MouAlaCare.Services
                                 if (!tempC.HasValue && rel["Temperature"] != null)
                                 {
                                     double t = Convert.ToDouble(rel["Temperature"]);
-                                    if (t >= 10 && t <= 105) { tempC = Math.Round(t); usedRel = true; }
+                                    if (t >= 1 && t <= 105) { tempC = Math.Round(t); usedRel = true; }
                                 }
                                 if (isSsd && !wearPct.HasValue && rel["Wear"] != null)
                                 {
                                     int w = Convert.ToInt32(rel["Wear"]);
-                                    if (w > 0 && w <= 100)
+                                    if (w >= 0 && w <= 100)
                                     {
                                         wearPct = w;
                                         remainPct = Math.Max(0, 100 - w);
@@ -448,9 +469,11 @@ namespace MouAlaCare.Services
                                 {
                                     bool anyErrField = false;
                                     long e = 0;
+                                    bool hasTotalField = rel["ReadErrorsTotal"] != null || rel["WriteErrorsTotal"] != null;
                                     if (rel["ReadErrorsTotal"] != null)        { anyErrField = true; e += Convert.ToInt64(rel["ReadErrorsTotal"]); }
                                     if (rel["WriteErrorsTotal"] != null)       { anyErrField = true; e += Convert.ToInt64(rel["WriteErrorsTotal"]); }
-                                    if (rel["ReadErrorsUncorrected"] != null)  { anyErrField = true; e += Convert.ToInt64(rel["ReadErrorsUncorrected"]); }
+                                    // Uncorrected is a subset of total; only use it when totals are unavailable.
+                                    if (!hasTotalField && rel["ReadErrorsUncorrected"] != null) { anyErrField = true; e += Convert.ToInt64(rel["ReadErrorsUncorrected"]); }
                                     if (anyErrField && e >= 0 && e < 1_000_000_000) { errTotal = e; usedRel = true; }
                                 }
                                 if (usedRel && string.IsNullOrEmpty(source)) source = "Storage WMI";
@@ -598,27 +621,40 @@ namespace MouAlaCare.Services
             return list.OrderByDescending(x => x.CreatedDate).ThenByDescending(x => x.SequenceNumber).ToList();
         }
 
+        // SECURITY (v9.4.0): Reject/strip quotes (including Unicode curly quotes U+2018..U+201F),
+        // control chars, and PowerShell metacharacters before interpolating into Checkpoint-Computer.
+        public static string SanitizeRestorePointDescription(string description)
+        {
+            string fallback = $"MouAla Care ({DateTime.Now:yyyy-MM-dd HH:mm})";
+            if (string.IsNullOrWhiteSpace(description)) return fallback;
+
+            var sb = new StringBuilder();
+            foreach (char ch in description.Trim())
+            {
+                if (char.IsControl(ch)) continue;
+                if ("'\"`$;&|<>^%(){}".IndexOf(ch) >= 0) continue;
+                if (ch >= '\u2018' && ch <= '\u201F') continue;
+                sb.Append(ch);
+                if (sb.Length >= 100) break;
+            }
+            string cleaned = sb.ToString().Trim();
+            return string.IsNullOrWhiteSpace(cleaned) ? fallback : cleaned;
+        }
+
         public static async Task<(bool Success, string Message)> CreateRestorePointAsync(string description, bool arabic)
         {
             return await Task.Run(() =>
             {
                 try
                 {
-                    string safeDesc = string.IsNullOrWhiteSpace(description)
-                        ? $"MouAla Care ({DateTime.Now:yyyy-MM-dd HH:mm})"
-                        : description.Replace("'", "").Replace("\"", "").Trim();
+                    string safeDesc = SanitizeRestorePointDescription(description);
 
-                    try
-                    {
-                        using (var srKey = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore"))
-                        {
-                            srKey?.SetValue("SystemRestorePointCreationFrequency", 0, RegistryValueKind.DWord);
-                        }
-                    }
-                    catch { }
-
+                    // Do not permanently disable Windows' restore-point frequency safeguard.
+                    string systemDrive = Path.GetPathRoot(Environment.SystemDirectory);
+                    if (string.IsNullOrWhiteSpace(systemDrive) || systemDrive.Length != 3 || systemDrive[1] != ':')
+                        systemDrive = @"C:\";
                     string ps =
-                        "Enable-ComputerRestore -Drive 'C:\\' -ErrorAction SilentlyContinue" + Environment.NewLine +
+                        $"Enable-ComputerRestore -Drive '{systemDrive}' -ErrorAction SilentlyContinue" + Environment.NewLine +
                         $"Checkpoint-Computer -Description '{safeDesc}' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop" + Environment.NewLine +
                         "Write-Output 'RESTORE_POINT_OK'";
 
@@ -632,7 +668,7 @@ namespace MouAlaCare.Services
 
                     string err = !string.IsNullOrWhiteSpace(res.StdErr) ? res.StdErr.Trim() : (res.StdOut ?? "").Trim();
                     if (string.IsNullOrWhiteSpace(err))
-                        err = arabic ? "تعذّر إنشاء نقطة الاستعادة. تأكد من تفعيل حماية النظام على القرص C:." : "Failed to create restore point. Ensure System Protection is enabled on C:.";
+                        err = arabic ? "تعذّر إنشاء نقطة الاستعادة. تأكد من تفعيل حماية النظام على قرص النظام." : "Failed to create restore point. Ensure System Protection is enabled on the system drive.";
                     return (false, err);
                 }
                 catch (Exception ex)
@@ -647,7 +683,7 @@ namespace MouAlaCare.Services
         // ====================================================================
         public static async Task<int> RunLiveCommandAsync(
             string fileName,
-            string arguments,
+            System.Collections.Generic.IEnumerable<string> arguments,
             bool useUnicodeOutput,
             Action<string> onOutputLine,
             Action<double> onProgress,
@@ -664,13 +700,14 @@ namespace MouAlaCare.Services
                 var psi = new ProcessStartInfo
                 {
                     FileName = exe,
-                    Arguments = arguments,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true,
                     WorkingDirectory = SystemEngine.SystemDir
                 };
+                if (arguments != null)
+                    foreach (string argument in arguments) psi.ArgumentList.Add(argument ?? string.Empty);
                 if (useUnicodeOutput)
                 {
                     psi.StandardOutputEncoding = Encoding.Unicode;

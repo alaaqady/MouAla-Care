@@ -181,6 +181,7 @@ namespace MouAlaCare.Models
         public string[] Paths { get; set; }
         public string Filter { get; set; }
         public bool IsRecycleBin { get; set; }
+        public int MinAgeHours { get; set; }
         public bool IsChecked { get; set; }
         public double Bytes { get; set; }
         public string SizeText { get; set; } = "-";

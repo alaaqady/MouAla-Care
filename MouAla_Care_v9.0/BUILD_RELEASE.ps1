@@ -19,7 +19,7 @@ function Stop-Build([string]$Message) {
     exit 1
 }
 
-Write-Host 'MouAla Care 9.3.1 - Build & Quality Foundation' -ForegroundColor Cyan
+Write-Host 'MouAla Care 9.8.1 - Security Hardening (.NET 10 LTS)' -ForegroundColor Cyan
 Write-Host "Project: $ProjectDir"
 
 if (-not $IsWindows -and $env:OS -ne 'Windows_NT') {
@@ -31,17 +31,17 @@ if (-not (Test-Path -LiteralPath $Project)) {
 
 $Dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
 if (-not $Dotnet) {
-    Stop-Build '.NET SDK was not found. Install the .NET 8 SDK, not only the runtime.'
+    Stop-Build '.NET SDK was not found. Install the .NET 10 LTS SDK, not only the runtime.'
 }
 
 $SdkList = & dotnet --list-sdks 2>&1
 if ($LASTEXITCODE -ne 0) { Stop-Build 'Unable to query installed .NET SDKs.' }
-$HasNet8 = $false
+$HasNet10 = $false
 foreach ($Line in $SdkList) {
-    if ($Line -match '^8\.0\.') { $HasNet8 = $true; break }
+    if ($Line -match '^10\.0\.') { $HasNet10 = $true; break }
 }
-if (-not $HasNet8) {
-    Stop-Build '.NET 8 SDK is required. Install the latest servicing release of .NET 8 SDK.'
+if (-not $HasNet10) {
+    Stop-Build '.NET 10 LTS SDK is required. Install the latest servicing release of .NET 10 SDK.'
 }
 
 if (-not $SkipRestore) {
@@ -81,7 +81,7 @@ Get-FileHash -LiteralPath $Exe -Algorithm SHA256 | Format-List | Out-Host
 if (-not $NoBackup) {
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
     $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $Zip = Join-Path $BackupDir "MouAla_Care_9.3.1_Source_$Stamp.zip"
+    $Zip = Join-Path $BackupDir "MouAla_Care_9.8.1_Source_$Stamp.zip"
     $Files = Get-ChildItem -LiteralPath $ProjectDir -Recurse -File | Where-Object {
         $_.FullName -notmatch '[\\/](bin|obj|artifacts|\.vs)[\\/]'
     }

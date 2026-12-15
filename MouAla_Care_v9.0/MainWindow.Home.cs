@@ -73,7 +73,7 @@ namespace MouAlaCare
                 case "drivers":
                     if (Confirm(L("Rescan Plug-and-Play devices and open Drivers tab?", "إعادة فحص التعريفات وفتح تبويب التعريفات؟")))
                     {
-                        SystemEngine.RunCmd("pnputil /scan-devices", "Scan Devices");
+                        SystemEngine.RunConsoleTool("pnputil.exe", new[] { "/scan-devices" }, "Scan Devices");
                         ShowPage("drivers");
                     }
                     break;
@@ -202,7 +202,7 @@ namespace MouAlaCare
 
             // Quick Actions Row
             var quickRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-            quickRow.Children.Add(MakeBtn(L("📄 Export System Report (PDF)", "📄 تصدير تقرير النظام (PDF)"), L("Generates a full system & SMART PDF report", "يصدّر تقريراً شاملاً للجهاز وصحة الأقراص بصيغة PDF"), "safe", () => _ = ExportSystemPdfReportAsync(), true, 235));
+            quickRow.Children.Add(MakeBtn(L("📄 Export System Report (HTML)", "📄 تصدير تقرير النظام (HTML)"), L("Generates a full printable system & SMART HTML report", "يصدّر تقريراً شاملاً للجهاز وصحة الأقراص بصيغة HTML"), "safe", () => _ = ExportSystemHtmlReportAsync(), true, 235));
             quickRow.Children.Add(MakeBtn(L("✚ Live DISM + SFC", "✚ الإصلاح الحي DISM+SFC"), L("Open Live System Repair", "فتح أداة الإصلاح الحي"), "safe", () => ShowPage("repair"), false, 195));
             quickRow.Children.Add(MakeBtn(L("🛒 App Catalog (WinUtil)", "🛒 كتالوج البرامج (WinUtil)"), L("Opens categorized Winget App Catalog", "يفتح كتالوج برامج Winget المصنّف بالتبويبات"), "safe", () => { var w = new WingetCatalogWindow(_settings.IsArabic) { Owner = this }; w.ShowDialog(); }, false, 225));
             quickRow.Children.Add(MakeBtn(L("⚡ WinUtil Tweaks", "⚡ تحسينات WinUtil"), L("Opens Chris Titus style Windows Tweaks (offline & reversible)", "يفتح قسم تحسينات ويندوز بأسلوب Chris Titus الآمنة والقابلة للتراجع"), "safe", () => ShowPage("tweaks"), false, 190));
