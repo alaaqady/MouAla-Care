@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -15,7 +15,7 @@ namespace MouAlaCare
     {
         private void UpdateLiveUi(HardwareSnapshot d)
         {
-            TopTelemetryTxt.Text = $"CPU {d.CpuLoad:N0}%  |  RAM {d.RamPercent:N0}%  |  C: {d.DriveFreeGB:N0} GB Free";
+            TopTelemetryTxt.Text = $"CPU {d.CpuLoad:N0}%  •  RAM {d.RamPercent:N0}%  •  C: {d.DriveFreeGB:N0} GB";
 
             if (_currentPage == "home" && _homeCpuVal != null)
             {
@@ -150,11 +150,11 @@ namespace MouAlaCare
             root.Children.Add(overviewHeader);
 
             var mainGrid = new Grid { Margin = new Thickness(0, 0, 0, 14) };
-            mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(184) });
+            mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(222) });
+            mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
             mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             _homeHealth = new HealthThermometerControl();
-            _homeHealth.Margin = new Thickness(0, 0, 8, 0);
             _homeHealth.RescanRequested += () => _ = RunHealthScanAsync();
             _homeHealth.SetScore(_lastScore, _settings.IsArabic);
             Grid.SetColumn(_homeHealth, 0);
@@ -165,14 +165,36 @@ namespace MouAlaCare
             cardsGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             for (int i = 0; i < 3; i++) cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            Border MakeMetricCard(string icon, string title, out TextBlock valTxt, out TextBlock subTxt, Action onClick, out ProgressBar bar)
+            Border MakeMetricCard(string iconGlyph, string title, out TextBlock valTxt, out TextBlock subTxt, Action onClick, out ProgressBar bar)
             {
-                var card = new Border { Style = (Style)FindResource("McCard"), Margin = new Thickness(4), Cursor = Cursors.Hand, Padding = new Thickness(14, 13, 14, 12), MinHeight = 112 };
+                var card = new Border { Style = (Style)FindResource("McCard"), Margin = new Thickness(5), Cursor = Cursors.Hand, Padding = new Thickness(16, 14, 16, 14), MinHeight = 122 };
+                card.MouseEnter += (s, e) => card.BorderBrush = (Brush)FindResource("AccentBrush");
+                card.MouseLeave += (s, e) => card.BorderBrush = (Brush)FindResource("BorderBrushSoft");
+
                 var sp = new StackPanel();
-                sp.Children.Add(new TextBlock { Text = $"{icon}  {title}", Foreground = (Brush)FindResource("MutedBrush"), FontSize = 11.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-                valTxt = new TextBlock { Text = "--", Foreground = (Brush)FindResource("ForeBrush"), FontSize = 23, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 7, 0, 3), TextTrimming = TextTrimming.CharacterEllipsis };
-                subTxt = new TextBlock { Text = L("Waiting for telemetry...", "في انتظار بيانات الجهاز..."), Foreground = (Brush)FindResource("MutedBrush"), FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis };
-                bar = new ProgressBar { Minimum = 0, Maximum = 100, Height = 5, Margin = new Thickness(0, 9, 0, 0), Background = (Brush)FindResource("Panel2Brush"), Foreground = (Brush)FindResource("AccentBrush"), BorderThickness = new Thickness(0), Value = 0 };
+                var hdrRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var iconBadge = new Border
+                {
+                    Width = 26, Height = 26, CornerRadius = new CornerRadius(6),
+                    Background = (Brush)FindResource("Panel2Brush"),
+                    Margin = new Thickness(0, 0, 9, 0),
+                    Child = new TextBlock
+                    {
+                        Text = iconGlyph,
+                        FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                        FontSize = 13,
+                        Foreground = (Brush)FindResource("AccentBrush"),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                hdrRow.Children.Add(iconBadge);
+                hdrRow.Children.Add(new TextBlock { Text = title, Foreground = (Brush)FindResource("MutedBrush"), FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                sp.Children.Add(hdrRow);
+
+                valTxt = new TextBlock { Text = "--", Foreground = (Brush)FindResource("ForeBrush"), FontSize = 24, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 10, 0, 4), TextTrimming = TextTrimming.CharacterEllipsis };
+                subTxt = new TextBlock { Text = L("Waiting for telemetry...", "في انتظار بيانات الجهاز..."), Foreground = (Brush)FindResource("MutedBrush"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
+                bar = new ProgressBar { Minimum = 0, Maximum = 100, Height = 6, Margin = new Thickness(0, 10, 0, 0), Value = 0 };
                 sp.Children.Add(valTxt);
                 sp.Children.Add(subTxt);
                 sp.Children.Add(bar);
@@ -181,11 +203,11 @@ namespace MouAlaCare
                 return card;
             }
 
-            var cCpu = MakeMetricCard("▣", L("Processor", "المعالج"), out _homeCpuVal, out _homeCpuSub, () => SystemEngine.RunTool("taskmgr.exe"), out _homeCpuBar);
-            var cRam = MakeMetricCard("▤", L("Memory", "الذاكرة"), out _homeRamVal, out _homeRamSub, () => SystemEngine.RunTool("taskmgr.exe"), out _homeRamBar);
-            var cDsk = MakeMetricCard("◉", L("System Drive", "قرص النظام"), out _homeDiskVal, out _homeDiskSub, () => ShowPage("smart"), out _homeDiskBar);
-            var cGpu = MakeMetricCard("▧", L("Graphics", "كارت الشاشة"), out _homeGpuVal, out _homeGpuSub, () => SystemEngine.RunTool("taskmgr.exe"), out _homeGpuBar);
-            var cOs = MakeMetricCard("◷", L("Uptime & OS", "مدة التشغيل والنظام"), out _homeOsVal, out _homeOsSub, () => ShowPage("license"), out var osBar);
+            var cCpu = MakeMetricCard("\uE950", L("Processor", "المعالج"), out _homeCpuVal, out _homeCpuSub, () => SystemEngine.RunTool("taskmgr.exe"), out _homeCpuBar);
+            var cRam = MakeMetricCard("\uE964", L("Memory", "الذاكرة"), out _homeRamVal, out _homeRamSub, () => SystemEngine.RunTool("taskmgr.exe"), out _homeRamBar);
+            var cDsk = MakeMetricCard("\uEDA2", L("System Drive", "قرص النظام"), out _homeDiskVal, out _homeDiskSub, () => ShowPage("smart"), out _homeDiskBar);
+            var cGpu = MakeMetricCard("\uE7F4", L("Graphics", "كارت الشاشة"), out _homeGpuVal, out _homeGpuSub, () => SystemEngine.RunTool("taskmgr.exe"), out _homeGpuBar);
+            var cOs = MakeMetricCard("\uE916", L("Uptime & OS", "مدة التشغيل والنظام"), out _homeOsVal, out _homeOsSub, () => ShowPage("license"), out var osBar);
             osBar.Visibility = Visibility.Collapsed;
 
             Grid.SetRow(cCpu, 0); Grid.SetColumn(cCpu, 0);
@@ -196,7 +218,7 @@ namespace MouAlaCare
             cardsGrid.Children.Add(cCpu); cardsGrid.Children.Add(cRam); cardsGrid.Children.Add(cDsk);
             cardsGrid.Children.Add(cGpu); cardsGrid.Children.Add(cOs);
 
-            Grid.SetColumn(cardsGrid, 1);
+            Grid.SetColumn(cardsGrid, 2);
             mainGrid.Children.Add(cardsGrid);
             root.Children.Add(mainGrid);
 

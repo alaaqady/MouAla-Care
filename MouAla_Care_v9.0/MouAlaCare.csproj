@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -26,9 +26,9 @@
     <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
     <AssemblyName>MouAla_Care</AssemblyName>
     <RootNamespace>MouAlaCare</RootNamespace>
-    <Version>9.8.1</Version>
+    <Version>9.9.2</Version>
     <Product>MouAla Care IT Pro</Product>
-    <Description>MouAla Care v9.8.1 IT Pro (Security Hardening) - Portable IT Support, Network &amp; System Utility</Description>
+    <Description>MouAla Care v9.9.2 IT Pro (Security Hardening) - Portable IT Support, Network &amp; System Utility</Description>
   </PropertyGroup>
 
   <ItemGroup Condition="Exists('app.ico')">

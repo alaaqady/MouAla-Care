@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -56,8 +56,7 @@ namespace MouAlaCare
                     };
                     if (dlg.ShowDialog() == true)
                     {
-                        string rawJson = System.IO.File.ReadAllText(dlg.FileName);
-                        var audit = SystemEngine.InspectWingetImportJson(rawJson);
+                        var audit = SystemEngine.ReadAndInspectWingetImportFile(dlg.FileName);
                         if (!audit.Valid)
                         {
                             MessageBox.Show(
@@ -76,8 +75,8 @@ namespace MouAlaCare
                             $"Import {audit.PackageIds.Count} app(s) from:\n{dlg.FileName}\n\nSources: {srcList}\n\nPackages:\n• {pkgPreview}{warnTxt}\n\nProceed?",
                             $"استيراد وتثبيت {audit.PackageIds.Count} برنامج من:\n{dlg.FileName}\n\nالمصادر: {srcList}\n\nالحزم:\n• {pkgPreview}{warnTxt}\n\nهل تريد المتابعة؟")))
                         {
-                            SystemEngine.RunConsoleTool("winget.exe", new[] { "import", "-i", dlg.FileName, "--accept-package-agreements", "--accept-source-agreements" }, "Winget Import");
-                            Log($"Started audited winget import ({audit.PackageIds.Count} packages) from: {dlg.FileName}");
+                            SystemEngine.RunWingetImportFromValidatedJson(audit.RawJson, "Winget Import");
+                            Log($"Started protected winget import ({audit.PackageIds.Count} packages) from: {dlg.FileName}");
                         }
                     }
                 }, true, 235));
@@ -382,12 +381,34 @@ namespace MouAlaCare
             var keyRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 12) };
             var keyBox = new TextBox { Style = (Style)FindResource("McTextBox"), Width = 310, Margin = new Thickness(0, 0, 10, 0), Text = "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" };
             keyRow.Children.Add(keyBox);
-            keyRow.Children.Add(MakeBtn(L("🔑 Install Product Key", "🔑 تثبيت مفتاح رسمي"), L("Runs slmgr /ipk + /ato with your official Windows key", "يثبّت مفتاح ويندوز الرسمي ويفعّله"), "confirm", () =>
+            keyRow.Children.Add(MakeBtnAsync(L("🔑 Install Product Key", "🔑 تثبيت مفتاح رسمي"), L("Runs slmgr /ipk + /ato directly via cscript without writing the key to disk", "يثبّت مفتاح ويندوز الرسمي ويفعّله مباشرة بدون كتابة المفتاح في أي ملف مؤقت"), "confirm", async () =>
             {
                 string k = keyBox.Text.Trim().ToUpperInvariant();
-                if (!System.Text.RegularExpressions.Regex.IsMatch(k, @"^[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}$")) { MessageBox.Show(L("Enter a valid 25-character key.", "أدخل مفتاحاً صحيحاً من 25 خانة."), "MouAla Care"); return; }
-                if (Confirm(L("Install and activate this Windows product key?", "تثبيت وتفعيل هذا المفتاح؟")))
-                    SystemEngine.RunPowerShell($"cscript //nologo \"$env:WINDIR\\System32\\slmgr.vbs\" /ipk {k}; cscript //nologo \"$env:WINDIR\\System32\\slmgr.vbs\" /ato", "Install Key");
+                if (!SystemEngine.IsValidWindowsProductKey(k)) { MessageBox.Show(L("Enter a valid 25-character key.", "أدخل مفتاحاً صحيحاً من 25 خانة."), "MouAla Care"); return; }
+                if (!Confirm(L("Install and activate this Windows product key?", "تثبيت وتفعيل هذا المفتاح؟"))) return;
+
+                keyBox.Text = "";
+                var result = await RunWithLoadingAsync(
+                    L("Installing and activating Windows product key...", "جارٍ تثبيت وتفعيل مفتاح ويندوز..."),
+                    () => Task.Run(() =>
+                    {
+                        string slmgr = System.IO.Path.Combine(SystemEngine.SystemDir, "slmgr.vbs");
+                        var ipk = SystemEngine.RunHiddenArgs("cscript.exe", new[] { "//nologo", slmgr, "/ipk", k }, 30000);
+                        string ipkMsg = !string.IsNullOrWhiteSpace(ipk.StdOut) ? ipk.StdOut.Trim() : (ipk.StdErr ?? "").Trim();
+                        if (ipk.ExitCode != 0)
+                            return (false, App.SanitizeLogText(string.IsNullOrWhiteSpace(ipkMsg) ? $"slmgr /ipk failed (Exit Code: {ipk.ExitCode})." : ipkMsg));
+
+                        var ato = SystemEngine.RunHiddenArgs("cscript.exe", new[] { "//nologo", slmgr, "/ato" }, 45000);
+                        string atoMsg = !string.IsNullOrWhiteSpace(ato.StdOut) ? ato.StdOut.Trim() : (ato.StdErr ?? "").Trim();
+                        string combined = App.SanitizeLogText(string.IsNullOrWhiteSpace(atoMsg) ? ipkMsg : (ipkMsg + Environment.NewLine + atoMsg));
+                        return (ato.ExitCode == 0, combined);
+                    }));
+
+                Log(result.Item1
+                    ? L("Windows product key installed and activation command completed.", "تم تثبيت مفتاح ويندوز وإكمال أمر التفعيل.")
+                    : L("Windows product key installation/activation reported an error.", "أبلغ تثبيت/تفعيل مفتاح ويندوز عن خطأ."));
+                ShowToast(result.Item1 ? L("Product key operation finished.", "اكتملت عملية المفتاح.") : L("Product key operation failed.", "فشلت عملية المفتاح."), isError: !result.Item1);
+                MessageBox.Show(result.Item2, "MouAla Care", MessageBoxButton.OK, result.Item1 ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }, false, 210));
             sp.Children.Add(keyRow);
 
@@ -474,16 +495,47 @@ namespace MouAlaCare
 
             var card = new Border { Style = (Style)FindResource("McCard"), Margin = new Thickness(0, 0, 0, 12) };
             var inner = new StackPanel();
-            inner.Children.Add(new TextBlock { Text = $"MouAla Care v{SystemEngine.AppVersion} (IT Pro — Security Hardened) • .NET 10 LTS Pure WPF", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = (Brush)FindResource("AccentBrush") });
-            inner.Children.Add(new TextBlock { Text = L("Portable, Defender-friendly, zero background tray lock. Settings saved in %LOCALAPPDATA%\\MouAlaCare\\settings.json.", "نسخة محمولة وخفيفة متوافقة مع Defender بدون تعليق في شريط المهام. تُحفظ الإعدادات في %LOCALAPPDATA%\\MouAlaCare\\settings.json."), Foreground = (Brush)FindResource("MutedBrush"), Margin = new Thickness(0, 4, 0, 14), TextWrapping = TextWrapping.Wrap });
+            bool portableActive = SystemEngine.IsPortableMode;
+            string activeDataDir = SystemEngine.GetDataDirectory();
+            string activeReportsDir = SystemEngine.GetReportsDirectory();
+            inner.Children.Add(new TextBlock { Text = $"MouAla Care v{SystemEngine.AppVersion} (IT Pro — {(portableActive ? "Portable USB Mode" : "Standard Mode")}) • .NET 10 LTS Pure WPF", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = (Brush)FindResource("AccentBrush") });
+            inner.Children.Add(new TextBlock
+            {
+                Text = portableActive
+                    ? L($"🎒 Portable Mode ACTIVE (portable.flag found). Settings, logs & reports stay on this drive:\n• Data: {activeDataDir}\n• Reports: {activeReportsDir}",
+                        $"🎒 وضع الفلاشة المحمول مفعّل (portable.flag موجود). تُحفظ الإعدادات والسجلات والتقارير على نفس الفلاشة بدون ترك أثر في مجلدات العميل:\n• الإعدادات والسجلات: {activeDataDir}\n• التقارير: {activeReportsDir}")
+                    : L($"Standard Mode. Settings & logs: {activeDataDir}  |  Reports: {activeReportsDir}\nTip: Enable Portable Mode (portable.flag) below to keep everything beside MouAla_Care.exe on a technician USB drive.",
+                        $"الوضع القياسي. الإعدادات والسجلات: {activeDataDir}  |  التقارير: {activeReportsDir}\nتلميح: فعّل وضع الفلاشة المحمول (portable.flag) بالأسفل لحفظ الإعدادات والتقارير بجانب البرنامج مباشرة على فلاشة الدعم الفني."),
+                Foreground = (Brush)FindResource(portableActive ? "GoodBrush" : "MutedBrush"),
+                Margin = new Thickness(0, 4, 0, 14),
+                TextWrapping = TextWrapping.Wrap
+            });
 
             var wp1 = new WrapPanel();
             wp1.Children.Add(MakeBtn(L("🌐 Language: العربية / EN", "🌐 اللغة: عربي / EN"), L("Switches UI language and direction", "يبدّل لغة الواجهة واتجاهها فوراً"), "safe", () => LangBtn_Click(null, null), true, 210));
             wp1.Children.Add(MakeBtn(_settings.IsDarkTheme ? L("☀ Switch to Light Theme", "☀ التبديل للمظهر الفاتح") : L("🌙 Switch to Dark Theme", "🌙 التبديل للمظهر الداكن"), L("Toggles Dark and Light themes", "يبدّل بين الوضع الليلي والنهاري"), "safe", () => ThemeBtn_Click(null, null), false, 215));
             wp1.Children.Add(MakeBtn(
-                L($"☕ Coffee Awake [{(_coffeeAwake ? "ON" : "OFF")}]", $"☕ منع النوم [{(_coffeeAwake ? "مفعّل" : "متوقف")}]"),
-                L("Keeps PC & display awake via native Win32 API while MouAla Care is open", "يمنع الجهاز والشاشة من النوم عبر واجهة ويندوز الأصلية طالما البرنامج مفتوح"),
-                "safe", () => ToggleCoffeeAwake(), _coffeeAwake, 215));
+                L($"🎒 Portable Mode [{(portableActive ? "ON" : "OFF")}]", $"🎒 وضع الفلاشة [{(portableActive ? "مفعّل" : "متوقف")}]"),
+                L("Creates or removes portable.flag beside MouAla_Care.exe so settings, error.log and HTML reports stay in .\\PortableData", "ينشئ أو يحذف ملف portable.flag بجانب البرنامج لحفظ الإعدادات والتقارير داخل مجلد PortableData على نفس الفلاشة"),
+                "confirm", () =>
+                {
+                    bool target = !SystemEngine.IsPortableMode;
+                    string prompt = target
+                        ? L("Enable Portable Mode by creating 'portable.flag' beside MouAla_Care.exe?\nSettings, logs and reports will be saved inside .\\PortableData.",
+                            "تفعيل وضع الفلاشة المحمول بإنشاء ملف 'portable.flag' بجانب البرنامج؟\nسيتم حفظ الإعدادات والسجلات والتقارير داخل مجلد PortableData بجانب البرنامج مباشرة.")
+                        : L("Disable Portable Mode and remove 'portable.flag'?\nStorage will return to %LOCALAPPDATA%\\MouAlaCare and Documents\\MouAlaCare.",
+                            "إيقاف وضع الفلاشة المحمول وحذف ملف 'portable.flag'؟\nسيعود الحفظ إلى مجلدات المستخدم القياسية.");
+                    if (!Confirm(prompt)) return;
+
+                    var res = SystemEngine.SetPortableMode(target, _settings.IsArabic, null, _settings);
+                    Log(res.Message.Replace("\n", " | "));
+                    UpdateTitleVersionBadge();
+                    ShowToast(res.Success
+                        ? (target ? L("Portable Mode enabled (portable.flag).", "تم تفعيل وضع الفلاشة المحمول (portable.flag).") : L("Portable Mode disabled.", "تم إيقاف وضع الفلاشة المحمول."))
+                        : res.Message,
+                        isError: !res.Success, durationMs: 4500);
+                    ShowPage("settings");
+                }, portableActive, 235));
             inner.Children.Add(wp1);
 
             inner.Children.Add(MakeSectionHeader(L("Accent Color", "لون التمييز الأساسي")));
@@ -505,8 +557,6 @@ namespace MouAlaCare
             var wpMisc = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             wpMisc.Children.Add(MakeBtn(L("📂 Open Data Folder", "📂 فتح مجلد الإعدادات"), L("Opens %LOCALAPPDATA%\\MouAlaCare", "يفتح مجلد الإعدادات والسجلات"), "safe", () => SystemEngine.RunTool("explorer.exe", SystemEngine.GetDataDirectory()), false, 200));
             wpMisc.Children.Add(MakeBtn(L("📂 Open Reports Folder", "📂 فتح مجلد التقارير"), L("Opens Documents\\MouAlaCare", "يفتح مجلد التقارير"), "safe", () => SystemEngine.RunTool("explorer.exe", SystemEngine.GetReportsDirectory()), false, 200));
-            wpMisc.Children.Add(MakeBtn(L("💻 Open Admin CMD", "💻 فتح CMD كمسؤول"), L("Opens elevated Command Prompt", "يفتح موجه الأوامر كمسؤول"), "safe", () => SystemEngine.RunTool("cmd.exe"), false, 185));
-            wpMisc.Children.Add(MakeBtn(L("⚡ Open Admin PowerShell", "⚡ فتح PowerShell كمسؤول"), L("Opens elevated PowerShell", "يفتح PowerShell كمسؤول"), "safe", () => SystemEngine.RunTool("powershell.exe"), false, 205));
             inner.Children.Add(wpMisc);
 
             card.Child = inner;

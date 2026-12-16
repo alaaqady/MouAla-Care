@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
@@ -19,7 +19,7 @@ function Stop-Build([string]$Message) {
     exit 1
 }
 
-Write-Host 'MouAla Care 9.8.1 - Security Hardening (.NET 10 LTS)' -ForegroundColor Cyan
+Write-Host 'MouAla Care 9.9.2 - Security Hardening (.NET 10 LTS)' -ForegroundColor Cyan
 Write-Host "Project: $ProjectDir"
 
 if (-not $IsWindows -and $env:OS -ne 'Windows_NT') {
@@ -81,7 +81,7 @@ Get-FileHash -LiteralPath $Exe -Algorithm SHA256 | Format-List | Out-Host
 if (-not $NoBackup) {
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
     $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $Zip = Join-Path $BackupDir "MouAla_Care_9.8.1_Source_$Stamp.zip"
+    $Zip = Join-Path $BackupDir "MouAla_Care_9.9.2_Source_$Stamp.zip"
     $Files = Get-ChildItem -LiteralPath $ProjectDir -Recurse -File | Where-Object {
         $_.FullName -notmatch '[\\/](bin|obj|artifacts|\.vs)[\\/]'
     }

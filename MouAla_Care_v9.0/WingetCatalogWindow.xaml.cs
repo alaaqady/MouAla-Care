@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
@@ -7,6 +7,8 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
 using MouAlaCare.Services;
@@ -42,6 +44,7 @@ namespace MouAlaCare
         {
             _ar = isArabic;
             InitializeComponent();
+            SourceInitialized += (_, __) => ApplyFluentWindowFrame();
             FlowDirection = _ar ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
 
             SeedCatalog();
@@ -65,6 +68,26 @@ namespace MouAlaCare
             BuildCategoryTabs();
             ApplyFilter();
             UpdateSelectionCounter();
+        }
+
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        private void ApplyFluentWindowFrame()
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                bool isDark = true;
+                if (TryFindResource("BgBrush") is SolidColorBrush bg)
+                    isDark = (bg.Color.R + bg.Color.G + bg.Color.B) < 384;
+                int darkVal = isDark ? 1 : 0;
+                DwmSetWindowAttribute(hwnd, 20, ref darkVal, sizeof(int));
+                int roundVal = 2;
+                DwmSetWindowAttribute(hwnd, 33, ref roundVal, sizeof(int));
+            }
+            catch { }
         }
 
         private string L(string en, string ar) => _ar ? ar : en;
@@ -116,15 +139,10 @@ namespace MouAlaCare
             Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Nmap", "Insecure.Nmap", "Network discovery & port security scanner", "فحص الشبكات والمنافذ والأجهزة المتصلة", starter: false, top15: true);
             Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "PuTTY", "PuTTY.PuTTY", "SSH, Telnet & Serial console client for switches/servers", "أداة الاتصال بالسيرفرات والسويتشات عبر SSH و Telnet", starter: false, top15: false);
             Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "WinSCP", "WinSCP.WinSCP", "Free SFTP/FTP file transfer client for servers", "نقل الملفات من وإلى السيرفرات عبر SFTP/FTP", starter: false, top15: false);
-            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "WireGuard", "WireGuard.WireGuard", "Fast, modern open-source VPN client", "عميل WireGuard VPN السريع والمفتوح المصدر", starter: false, top15: false);
-            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Tailscale", "Tailscale.Tailscale", "Zero-config Mesh VPN built on WireGuard", "ربط الأجهزة والسيرفرات عن بُعد بشبكة خاصة آمنة", starter: false, top15: false);
             Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "ZeroTier", "ZeroTier.ZeroTierOne", "Virtual LAN & global P2P encrypted network", "إنشاء شبكة افتراضية آمنة لربط الأجهزة عن بُعد", starter: false, top15: false);
             Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "simplewall", "Henry++.simplewall", "Lightweight Windows Filtering Platform firewall manager", "التحكم الدقيق في اتصالات التطبيقات بالإنترنت", starter: false, top15: false);
             Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "VeraCrypt", "IDRIX.VeraCrypt", "Open-source disk & encrypted container tool", "تشفير الأقراص والملفات الحساسة بأعلى حماية", starter: false, top15: false);
             Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "RustDesk", "RustDesk.RustDesk", "Open-source free remote desktop alternative", "بديل مجاني ومفتوح المصدر للتحكم عن بُعد", starter: false, top15: true);
-            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "OpenVPN Connect", "OpenVPNTechnologies.OpenVPNConnect", "Official OpenVPN client for VPN profiles", "عميل OpenVPN الرسمي للاتصالات المشفرة", starter: false, top15: false);
-            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Cloudflare WARP", "Cloudflare.Warp", "Fast encrypted DNS & tunnel by Cloudflare (1.1.1.1)", "تشفير وتسريع اتصال الإنترنت عبر Cloudflare WARP", starter: false, top15: false);
-            Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Proton VPN", "Proton.ProtonVPN", "Privacy-focused VPN with free tier", "خدمة VPN آمنة تركز على الخصوصية", starter: false, top15: false);
             Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Advanced IP Scanner", "Famatech.AdvancedIPScanner", "Scans local LAN for IPs, MACs & shared folders", "فاحص الشبكة المحلية لاكتشاف الأجهزة والـ IP والـ MAC", starter: true, top15: false);
             Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "Angry IP Scanner", "angryziber.AngryIPScanner", "Fast open-source IP & port scanner", "فاحص سريع لعناوين IP والبورتات المفتوحة في الشبكة", starter: false, top15: false);
             Add("itnet", "🌐 Network & Security", "🌐 الشبكات والأمن", "mRemoteNG", "mRemoteNG.mRemoteNG", "Multi-protocol remote connections manager (RDP/SSH/VNC)", "مدير جلسات متعدد لإدارة السيرفرات (RDP و SSH و VNC)", starter: false, top15: false);
@@ -240,12 +258,7 @@ namespace MouAlaCare
                 var tab = new TabItem
                 {
                     Tag = c.Key,
-                    Header = $"{(_ar ? c.Ar : c.En)} ({cnt})",
-                    Padding = new Thickness(10, 6, 10, 6),
-                    FontSize = 12,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = (Brush)FindResource("ForeBrush"),
-                    Background = (Brush)FindResource("CardBrush")
+                    Header = $"{(_ar ? c.Ar : c.En)} ({cnt})"
                 };
                 CategoryTabs.Items.Add(tab);
             }
@@ -404,7 +417,7 @@ namespace MouAlaCare
                 ps.AppendLine($"elseif ($ec -eq -1978335189 -or $ec -eq -1978335135) {{ Write-Host '   [OK] {safeName} is already installed and up to date.' -ForegroundColor Cyan }}");
                 ps.AppendLine("elseif ($ec -eq -1978335107) {");
                 ps.AppendLine($"    Write-Host '   [i] {safeName} is a user-scope package — retrying in standard user context...' -ForegroundColor Cyan");
-                ps.AppendLine($"    $runas = [System.IO.Path]::Combine($env:WINDIR, 'System32', 'runas.exe'); & $runas /trustlevel:0x20000 \"winget install --id {safeId} -e --source {source} --accept-package-agreements --accept-source-agreements\"");
+                ps.AppendLine($"    $runas = [System.IO.Path]::Combine($env:WINDIR, 'System32', 'runas.exe'); $runasCmd = '\\\"' + $wg + '\\\" install --id {safeId} -e --source {source} --accept-package-agreements --accept-source-agreements'; & $runas /trustlevel:0x20000 $runasCmd");
                 ps.AppendLine("}");
                 ps.AppendLine("else { Write-Host ('   [!] Finished with Exit Code: ' + $ec) -ForegroundColor Yellow }");
                 idx++;

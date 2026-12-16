@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -7,7 +7,10 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using MouAlaCare.Controls;
@@ -22,6 +25,9 @@ namespace MouAlaCare
         private bool _coffeeAwake = false;
         private string _currentPage = "home";
         private readonly Dictionary<string, Button> _navButtons = new Dictionary<string, Button>();
+        private readonly Dictionary<string, Border> _navIndicators = new Dictionary<string, Border>();
+        private bool _logDrawerOpen = false;
+        private int _logEntryCount = 0;
         private readonly DispatcherTimer _telemetryTimer;
         private bool _isPolling = false;
         private CancellationTokenSource _signalCts;
@@ -47,7 +53,7 @@ namespace MouAlaCare
         {
             new SidebarItem { Key = "home",         Icon = "\uE80F", En = "Home & Health",      Ar = "الرئيسية والصحة",      SubPages = new[] { "home" } },
             new SidebarItem { Key = "printers",     Icon = "\uE749", En = "Printers & Scan",    Ar = "الطابعات والسكانر",    SubPages = new[] { "printers" } },
-            new SidebarItem { Key = "network",      Icon = "\uE774", En = "Network & Security", Ar = "الشبكة والأمان",       SubPages = new[] { "network", "security", "vpn" } },
+            new SidebarItem { Key = "network",      Icon = "\uE774", En = "Network & Security", Ar = "الشبكة والأمان",       SubPages = new[] { "network", "security" } },
             new SidebarItem { Key = "repair",       Icon = "\uE90F", En = "Repair & Cleanup",   Ar = "الإصلاح والصيانة",     SubPages = new[] { "repair", "cleanup", "smart", "tweaks" } },
             new SidebarItem { Key = "apps",         Icon = "\uE71D", En = "Drivers & Apps",     Ar = "التعريفات والبرامج",   SubPages = new[] { "apps", "drivers" } },
             new SidebarItem { Key = "license",      Icon = "\uE713", En = "License & Settings", Ar = "التراخيص والإعدادات",  SubPages = new[] { "license", "settings" } }
@@ -57,14 +63,15 @@ namespace MouAlaCare
         {
             _settings = SystemEngine.LoadSettings();
             InitializeComponent();
+            SourceInitialized += (s, e) => ApplyWindowDwmStyling();
+            StateChanged += (s, e) => { if (MaxBtn != null) MaxBtn.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922"; };
             ApplyThemeAndAccent();
             this.FlowDirection = _settings.IsArabic ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
             UpdateHeaderLabels();
             StartSingleInstanceListener();
             BuildSidebar();
             ShowPage("home");
-            Title = $"MouAla Care v{SystemEngine.AppVersion} - IT & Network Pro";
-            if (TitleVersionTxt != null) TitleVersionTxt.Text = $"  •  v{SystemEngine.AppVersion} IT Pro";
+            UpdateTitleVersionBadge();
             Log(L($"MouAla Care v{SystemEngine.AppVersion} IT Pro started.", $"تم تشغيل MouAla Care v{SystemEngine.AppVersion} IT Pro بنجاح."));
 
             this.Closed += (s, e) =>
@@ -133,10 +140,82 @@ namespace MouAlaCare
 
         private string L(string en, string ar) => _settings.IsArabic ? ar : en;
 
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        private void ApplyWindowDwmStyling()
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                int dark = _settings.IsDarkTheme ? 1 : 0;
+                DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+                int cornerPref = 2; // DWMWCP_ROUND (Windows 11 native rounded corners)
+                DwmSetWindowAttribute(hwnd, 33, ref cornerPref, sizeof(int));
+            }
+            catch { }
+        }
+
+        private void UpdateTitleVersionBadge()
+        {
+            bool portable = SystemEngine.IsPortableMode;
+            string portableSuffix = portable ? " • Portable" : "";
+            Title = $"MouAla Care v{SystemEngine.AppVersion} - IT & Network Pro{portableSuffix}";
+            if (TitleVersionTxt != null)
+                TitleVersionTxt.Text = portable
+                    ? $"v{SystemEngine.AppVersion} IT Pro • Portable"
+                    : $"v{SystemEngine.AppVersion} IT Pro";
+        }
+
         private void UpdateHeaderLabels()
         {
-            AdminBadgeTxt.Text = L("● Administrator Active", "● يعمل بصلاحيات المسؤول");
+            AdminBadgeTxt.Text = L("Administrator Active", "يعمل بصلاحيات المسؤول");
             ThemeBtn.Content = _settings.IsDarkTheme ? L("☀ Light", "☀ فاتح") : L("🌙 Dark", "🌙 داكن");
+            if (LogDrawerTitleTxt != null)
+                LogDrawerTitleTxt.Text = L("Session Activity Log", "سجل نشاط الجلسة");
+            if (CopyLogBtn != null)
+                CopyLogBtn.Content = L("📋 Copy", "📋 نسخ");
+            if (ClearLogBtn != null)
+                ClearLogBtn.Content = L("🧹 Clear", "🧹 مسح");
+            UpdateLogToggleLabel();
+        }
+
+        private void UpdateLogToggleLabel()
+        {
+            if (LogToggleBtn == null) return;
+            string arrow = _logDrawerOpen ? "▾" : "▴";
+            LogToggleBtn.Content = _settings.IsArabic
+                ? $"{arrow} السجل ({_logEntryCount})"
+                : $"{arrow} Log ({_logEntryCount})";
+        }
+
+        private void LogToggleBtn_Click(object sender, RoutedEventArgs e)
+        {
+            _logDrawerOpen = !_logDrawerOpen;
+            if (LogDrawerBorder != null)
+                LogDrawerBorder.Visibility = _logDrawerOpen ? Visibility.Visible : Visibility.Collapsed;
+            UpdateLogToggleLabel();
+            if (_logDrawerOpen && LogBox != null)
+                LogBox.ScrollToEnd();
+        }
+
+        private void CopyLogBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (LogBox == null || string.IsNullOrWhiteSpace(LogBox.Text)) return;
+            try
+            {
+                Clipboard.SetText(LogBox.Text);
+                ShowToast(L("Session log copied.", "تم نسخ سجل الجلسة للحافظة."));
+            }
+            catch { }
+        }
+
+        private void ClearLogBtn_Click(object sender, RoutedEventArgs e)
+        {
+            LogBox?.Clear();
+            _logEntryCount = 0;
+            UpdateLogToggleLabel();
         }
 
         private void Log(string msg)
@@ -151,6 +230,8 @@ namespace MouAlaCare
             // PERF: BeginInvoke so a background thread never waits for the UI thread
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                _logEntryCount++;
+                UpdateLogToggleLabel();
                 LogBox.AppendText(stamped + Environment.NewLine);
                 // Keep the on-screen log to about 300 lines
                 int excess = LogBox.LineCount - 300;
@@ -175,35 +256,50 @@ namespace MouAlaCare
             var res = Application.Current.Resources;
             if (_settings.IsDarkTheme)
             {
-                res["BgBrush"] = MakeFrozenBrush("#0B0E17");
-                res["SideBrush"] = MakeFrozenBrush("#0F131E");
-                res["CardBrush"] = MakeFrozenBrush("#131826");
-                res["Panel2Brush"] = MakeFrozenBrush("#1B2234");
-                res["BorderBrushSoft"] = MakeFrozenBrush("#263048");
-                res["ForeBrush"] = MakeFrozenBrush("#F0F4FC");
-                res["MutedBrush"] = MakeFrozenBrush("#8895AF");
-                res["OnAccentBrush"] = MakeFrozenBrush("#0A0E18");
+                res["BgBrush"] = MakeFrozenBrush("#1A1D24");
+                res["SideBrush"] = MakeFrozenBrush("#14171D");
+                res["CardBrush"] = MakeFrozenBrush("#222630");
+                res["Panel2Brush"] = MakeFrozenBrush("#2A2F3B");
+                res["HoverBrush"] = MakeFrozenBrush("#343B4A");
+                res["SelectionBrush"] = MakeFrozenBrush("#2D3D53");
+                res["BorderBrushSoft"] = MakeFrozenBrush("#353B49");
+                res["ForeBrush"] = MakeFrozenBrush("#F4F6FA");
+                res["MutedBrush"] = MakeFrozenBrush("#9CA5B8");
+                res["OnAccentBrush"] = MakeFrozenBrush("#0C111B");
+                res["GoodBrush"] = MakeFrozenBrush("#3DD68C");
+                res["WarnBrush"] = MakeFrozenBrush("#F5B73B");
+                res["BadBrush"] = MakeFrozenBrush("#F76C70");
             }
             else
             {
-                res["BgBrush"] = MakeFrozenBrush("#F1F5FB");
-                res["SideBrush"] = MakeFrozenBrush("#E2E8F5");
+                res["BgBrush"] = MakeFrozenBrush("#F3F5F9");
+                res["SideBrush"] = MakeFrozenBrush("#EAEFF6");
                 res["CardBrush"] = MakeFrozenBrush("#FFFFFF");
-                res["Panel2Brush"] = MakeFrozenBrush("#EDF2FA");
-                res["BorderBrushSoft"] = MakeFrozenBrush("#CBD5E1");
-                res["ForeBrush"] = MakeFrozenBrush("#0F172A");
-                res["MutedBrush"] = MakeFrozenBrush("#475569");
+                res["Panel2Brush"] = MakeFrozenBrush("#F6F8FC");
+                res["HoverBrush"] = MakeFrozenBrush("#E9EFF7");
+                res["SelectionBrush"] = MakeFrozenBrush("#DCEBFA");
+                res["BorderBrushSoft"] = MakeFrozenBrush("#DCE2EC");
+                res["ForeBrush"] = MakeFrozenBrush("#181C24");
+                res["MutedBrush"] = MakeFrozenBrush("#5A6475");
                 res["OnAccentBrush"] = MakeFrozenBrush("#FFFFFF");
+                res["GoodBrush"] = MakeFrozenBrush("#107C41");
+                res["WarnBrush"] = MakeFrozenBrush("#B45309");
+                res["BadBrush"] = MakeFrozenBrush("#C42B1C");
             }
 
-            string hex = _settings.AccentColor switch
+            string hex = (_settings.IsDarkTheme, _settings.AccentColor) switch
             {
-                "Violet" => "#A855F7",
-                "Emerald" => "#10B981",
-                "Orange" => "#F59E0B",
-                _ => "#22D3EE"
+                (true,  "Violet")  => "#B794F4",
+                (false, "Violet")  => "#7C3AED",
+                (true,  "Emerald") => "#34D399",
+                (false, "Emerald") => "#0F7B45",
+                (true,  "Orange")  => "#FBBF24",
+                (false, "Orange")  => "#C2570A",
+                (true,  _)         => "#4CC2FF",
+                (false, _)         => "#0067C0"
             };
             res["AccentBrush"] = MakeFrozenBrush(hex);
+            ApplyWindowDwmStyling();
         }
 
         private void MinBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -301,9 +397,6 @@ namespace MouAlaCare
                 (L("⌂ Home & Health Dashboard", "⌂ الشاشة الرئيسية وفحص الصحة"), () => ShowPage("home")),
                 (L("🖨 Printers & Scan Folder", "🖨 الطابعات ومجلد السكانر"), () => ShowPage("printers")),
                 (L("🌐 Network, DNS & Port Tester", "🌐 الشبكة وDNS وفحص البورتات"), () => ShowPage("network")),
-                (L("🔐 VPN Hub (WARP / WireGuard / Proton / Windows VPN)", "🔐 مركز الـ VPN (WARP / WireGuard / Proton / VPN ويندوز)"), () => ShowPage("vpn")),
-                (L("⚡ Auto-Connect Best VPN Gate Server", "⚡ اتصال تلقائي بأفضل سيرفر VPN Gate"), () => _ = ExecuteAutoConnectVpnGateAsync()),
-                (L("🛑 Disconnect ALL VPNs & Restore Company/Direct Net", "🛑 فصل كل الـ VPN والعودة لنت الشركة فوراً"), () => _ = ExecuteKillAllVpnsAsync()),
                 (L("🕵 Security Audit (Admins / 4625 / Netstat)", "🕵 فحص الاختراق والأمان (المسؤولون / 4625 / Netstat)"), () => OpenSecurityAuditTab("admins")),
                 (L("✚ Live Repair (DISM / SFC) & Restore Points", "✚ الإصلاح الحي (DISM/SFC) ونقاط الاستعادة"), () => ShowPage("repair")),
                 (L("🛡 Create Restore Point Now", "🛡 إنشاء نقطة استعادة الآن"), () => _ = CreateRestorePointInteractiveAsync()),
@@ -354,7 +447,7 @@ namespace MouAlaCare
             {
                 Content = text,
                 Width = width,
-                Height = 40,
+                Height = 36,
                 Style = (Style)FindResource(primary ? "McPrimaryButton" : risk == "danger" ? "McDangerButton" : risk == "confirm" ? "McWarnButton" : "McButton"),
                 ToolTip = tip
             };
@@ -380,7 +473,7 @@ namespace MouAlaCare
             {
                 Content = text,
                 Width = width,
-                Height = 40,
+                Height = 36,
                 Style = (Style)FindResource(primary ? "McPrimaryButton" : risk == "danger" ? "McDangerButton" : risk == "confirm" ? "McWarnButton" : "McButton"),
                 ToolTip = tip
             };
@@ -419,9 +512,9 @@ namespace MouAlaCare
             {
                 Text = text,
                 Foreground = (Brush)FindResource("AccentBrush"),
-                FontSize = 13.5,
+                FontSize = 13,
                 FontWeight = FontWeights.Bold,
-                Margin = new Thickness(2, 10, 0, 8)
+                Margin = new Thickness(2, 12, 0, 8)
             };
         }
 
@@ -429,41 +522,69 @@ namespace MouAlaCare
         {
             SidebarPanel.Children.Clear();
             _navButtons.Clear();
+            _navIndicators.Clear();
 
             SidebarPanel.Children.Add(new TextBlock
             {
-                Text = L("IT PRO WORKSPACE", "أقسام الدعم الفني"),
+                Text = L("WORKSPACE", "أقسام الدعم الفني"),
                 Foreground = (Brush)FindResource("MutedBrush"),
                 FontSize = 10.5,
                 FontWeight = FontWeights.Bold,
-                Margin = new Thickness(16, 10, 8, 6)
+                Margin = new Thickness(18, 10, 12, 6)
             });
 
             foreach (var item in _sidebarItems)
             {
-                var content = new StackPanel { Orientation = Orientation.Horizontal };
-                content.Children.Add(new TextBlock
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                // Windows 11 3x18px vertical Accent Indicator Pill
+                var pill = new Border
+                {
+                    Width = 3,
+                    Height = 18,
+                    CornerRadius = new CornerRadius(1.5),
+                    Background = (Brush)FindResource("AccentBrush"),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Visibility = Visibility.Hidden
+                };
+                Grid.SetColumn(pill, 0);
+                row.Children.Add(pill);
+
+                var iconTxt = new TextBlock
                 {
                     Text = item.Icon,
                     FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
                     FontSize = 15,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 12, 0)
-                });
-                content.Children.Add(new TextBlock
+                    HorizontalAlignment = HorizontalAlignment.Center
+                };
+                Grid.SetColumn(iconTxt, 1);
+                row.Children.Add(iconTxt);
+
+                var labelTxt = new TextBlock
                 {
                     Text = L(item.En, item.Ar),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(10, 0, 0, 0),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                Grid.SetColumn(labelTxt, 2);
+                row.Children.Add(labelTxt);
+
                 var btn = new Button
                 {
-                    Content = content,
+                    Content = row,
                     Style = (Style)FindResource("SidebarBtn"),
                     Tag = item.Key
                 };
                 string key = item.Key;
                 btn.Click += (s, e) => ShowPage(key);
                 _navButtons[item.Key] = btn;
+                _navIndicators[item.Key] = pill;
                 SidebarPanel.Children.Add(btn);
             }
             HighlightSidebar();
@@ -484,7 +605,12 @@ namespace MouAlaCare
                 bool active = kv.Key == grp.Key;
                 kv.Value.Background = active ? (Brush)FindResource("Panel2Brush") : Brushes.Transparent;
                 kv.Value.Foreground = active ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("ForeBrush");
-                kv.Value.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
+                kv.Value.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+                if (_navIndicators.TryGetValue(kv.Key, out var pill))
+                {
+                    pill.Background = (Brush)FindResource("AccentBrush");
+                    pill.Visibility = active ? Visibility.Visible : Visibility.Hidden;
+                }
             }
         }
 
@@ -492,17 +618,16 @@ namespace MouAlaCare
         {
             return key switch
             {
-                "network"   => L("🌐 Network & Ports", "🌐 الشبكة والبورتات"),
-                "security"  => L("🕵 Security Audit", "🕵 فحص الأمان والاختراق"),
-                "vpn"       => L("🔐 VPN Hub", "🔐 مركز الـ VPN"),
-                "repair"    => L("✚ Live Repair & Restore", "✚ الإصلاح الحي والاستعادة"),
-                "cleanup"   => L("⌫ Smart Cleanup", "⌫ التنظيف الذكي"),
-                "smart"     => L("◍ Disk SMART Health", "◍ صحة الأقراص SMART"),
-                "tweaks"    => L("⚡ WinUtil Tweaks", "⚡ تحسينات WinUtil"),
-                "apps"      => L("📦 Apps & Winget", "📦 البرامج و Winget"),
-                "drivers"   => L("▣ Drivers (WHQL)", "▣ التعريفات"),
-                "license"   => L("🔑 License & Report", "🔑 التراخيص والتقارير"),
-                "settings"  => L("⚙ Settings", "⚙ الإعدادات"),
+                "network"   => L("Network & Ports", "الشبكة والبورتات"),
+                "security"  => L("Security Audit", "فحص الأمان والاختراق"),
+                "repair"    => L("Live Repair & Restore", "الإصلاح الحي والاستعادة"),
+                "cleanup"   => L("Smart Cleanup", "التنظيف الذكي"),
+                "smart"     => L("Disk SMART Health", "صحة الأقراص SMART"),
+                "tweaks"    => L("WinUtil Tweaks", "تحسينات WinUtil"),
+                "apps"      => L("Apps & Winget", "البرامج و Winget"),
+                "drivers"   => L("Drivers (WHQL)", "التعريفات"),
+                "license"   => L("License & Report", "التراخيص والتقارير"),
+                "settings"  => L("Settings", "الإعدادات"),
                 _ => key
             };
         }
@@ -513,22 +638,30 @@ namespace MouAlaCare
             HighlightSidebar();
 
             var grp = FindGroupForPage(key);
+            if (PageHeaderTxt != null)
+                PageHeaderTxt.Text = L(grp.En, grp.Ar);
+
             SubTabBar.Children.Clear();
             if (grp.SubPages.Length > 1)
             {
-                SubTabBar.Visibility = Visibility.Visible;
+                if (SubTabBarBorder != null) SubTabBarBorder.Visibility = Visibility.Visible;
                 foreach (var sub in grp.SubPages)
                 {
                     string sk = sub;
                     bool isAct = sk == key;
-                    var sb = MakeBtn(GetSubTabTitle(sk), GetSubTabTitle(sk), "safe", () => ShowPage(sk), isAct, 170);
-                    sb.Height = 34;
+                    var sb = new Button
+                    {
+                        Content = GetSubTabTitle(sk),
+                        Style = (Style)FindResource(isAct ? "SubTabPillActiveBtn" : "SubTabPillBtn"),
+                        Height = 30
+                    };
+                    sb.Click += (s, e) => ShowPage(sk);
                     SubTabBar.Children.Add(sb);
                 }
             }
             else
             {
-                SubTabBar.Visibility = Visibility.Collapsed;
+                if (SubTabBarBorder != null) SubTabBarBorder.Visibility = Visibility.Collapsed;
             }
 
             PageHost.Content = key switch
@@ -537,7 +670,6 @@ namespace MouAlaCare
                 "printers"     => BuildPrintersPage(),
                 "network"      => BuildNetworkPage(),
                 "security"     => BuildSecurityPage(),
-                "vpn"          => BuildVpnPage(),
                 "repair"       => BuildRepairPage(),
                 "cleanup"      => BuildCleanupPage(),
                 "smart"        => BuildSmartPage(),
@@ -547,6 +679,10 @@ namespace MouAlaCare
                 "license"      => BuildLicensePage(),
                 _              => BuildSettingsPage()
             };
+
+            PageScrollViewer?.ScrollToTop();
+            var fade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(140));
+            PageHost.BeginAnimation(OpacityProperty, fade);
 
             if (_lastSnap != null) UpdateLiveUi(_lastSnap);
         }

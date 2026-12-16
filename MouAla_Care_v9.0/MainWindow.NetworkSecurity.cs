@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
@@ -76,14 +76,6 @@ namespace MouAlaCare
                 L("↻ Refresh Adapters", "↻ تحديث الكروت"),
                 L("Reloads network adapters list", "يعيد تحميل قائمة كروت الشبكة"),
                 "safe", () => ReloadAdaptersAsync(), false, 165));
-            nicBar.Children.Add(MakeBtnAsync(
-                L("🛑 Kill All VPNs & Restore Net", "🛑 فصل كل الـ VPN والعودة لنت الشركة"),
-                L("Disconnects all VPN tunnels, closes VPN apps, and restores company/direct internet", "يفصل كل الـ VPN ويغلق برامجها ويعيدك إلى نت الشركة فوراً"),
-                "danger", async () =>
-                {
-                    await ExecuteKillAllVpnsAsync();
-                    await ReloadAdaptersAsync();
-                }, false, 285));
             sp.Children.Add(nicBar);
 
             string SelectedNicName() => (grid.SelectedItem as AdapterRow)?.Name;
@@ -426,16 +418,22 @@ namespace MouAlaCare
                     else ShowToast(L("Select a connection row first.", "اختر اتصالاً من الجدول أولاً."), isError: true);
                 }, false, 195));
 
-                tools.Children.Add(MakeBtn(L("✖ Kill Selected Process", "✖ إنهاء العملية المحددة"), L("Terminates the process owning the selected connection", "يغلق البرنامج المرتبط بهذا الاتصال فوراً"), "danger", () =>
+                tools.Children.Add(MakeBtn(L("✖ Kill Selected Process", "✖ إنهاء العملية المحددة"), L("Terminates the process owning the selected connection (blocks critical system processes)", "يغلق البرنامج المرتبط بهذا الاتصال مع حماية عمليات النظام الأساسية"), "danger", () =>
                 {
                     if (_secConnectionsGrid?.SelectedItem is ActiveConnectionRow row && row.Pid > 4)
                     {
+                        if (SecurityAuditEngine.IsProtectedSystemProcessName(row.ProcessName))
+                        {
+                            ShowToast(L($"Cannot terminate protected system process '{row.ProcessName}'.", $"لا يمكن إنهاء عملية النظام المحمية '{row.ProcessName}'."), isError: true);
+                            return;
+                        }
                         if (Confirm(L($"Terminate '{row.ProcessName}' (PID {row.Pid}) connected to {row.RemoteAddress}?",
                                       $"إنهاء العملية '{row.ProcessName}' (PID {row.Pid}) المتصلة بـ {row.RemoteAddress}؟")))
                         {
-                            Process.GetProcessById(row.Pid).Kill();
-                            Log($"Killed process {row.ProcessName} (PID {row.Pid})");
-                            _ = RefreshAllSecurityAuditAsync();
+                            var res = SecurityAuditEngine.TryTerminateConnectionProcess(row.Pid, row.ProcessName, _settings.IsArabic);
+                            Log(res.Message);
+                            ShowToast(res.Message, isError: !res.Success);
+                            if (res.Success) _ = RefreshAllSecurityAuditAsync();
                         }
                     }
                     else MessageBox.Show(L("Select a non-system process row first.", "اختر عملية مستخدم من الجدول أولاً."), "MouAla Care");
