@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -10,15 +10,11 @@ namespace MouAlaCare.Controls
     {
         public event Action RescanRequested;
 
-        private static readonly Brush MajorTickBrush = Freeze(new SolidColorBrush(Color.FromRgb(136, 149, 175)));
-        private static readonly Brush MinorTickBrush = Freeze(new SolidColorBrush(Color.FromRgb(70, 84, 112)));
-        private static readonly Brush FillGradient = Freeze(new LinearGradientBrush(Color.FromRgb(34, 211, 153), Color.FromRgb(249, 115, 22), 90));
-        private static readonly Brush FallbackTrack = Freeze(new SolidColorBrush(Color.FromRgb(27, 34, 52)));
-        private static readonly Brush FallbackFore = Freeze(new SolidColorBrush(Color.FromRgb(240, 244, 252)));
-        private static readonly Brush DotUnknown = Freeze(new SolidColorBrush(Color.FromRgb(136, 149, 175)));
-        private static readonly Brush DotGood = Freeze(new SolidColorBrush(Color.FromRgb(52, 211, 153)));
-        private static readonly Brush DotWarn = Freeze(new SolidColorBrush(Color.FromRgb(251, 191, 36)));
-        private static readonly Brush DotBad = Freeze(new SolidColorBrush(Color.FromRgb(248, 113, 113)));
+        private static readonly Brush FallbackTrack = Freeze(new SolidColorBrush(Color.FromRgb(42, 47, 59)));
+        private static readonly Brush DotUnknown = Freeze(new SolidColorBrush(Color.FromRgb(156, 165, 184)));
+        private static readonly Brush DotGood = Freeze(new SolidColorBrush(Color.FromRgb(61, 214, 140)));
+        private static readonly Brush DotWarn = Freeze(new SolidColorBrush(Color.FromRgb(245, 183, 59)));
+        private static readonly Brush DotBad = Freeze(new SolidColorBrush(Color.FromRgb(247, 108, 112)));
 
         private static T Freeze<T>(T brush) where T : Freezable
         {
@@ -39,81 +35,97 @@ namespace MouAlaCare.Controls
 
         public void SetScore(int? score, bool arabic)
         {
-            HdrTxt.Text = arabic ? "♡  صحة الجهاز" : "♡  PC Health";
-            RescanBtn.Content = arabic ? "↻ إعادة فحص" : "↻ Re-scan";
+            HdrTxt.Text = arabic ? "مؤشر صحة الجهاز" : "PC HEALTH SCORE";
+            RescanBtn.Content = arabic ? "↻ إعادة الفحص" : "↻ Re-scan";
+            ScoreSubTxt.Text = arabic ? "من 100" : "of 100";
 
             int sc = Math.Max(0, Math.Min(100, score ?? 0));
-            StatusDot.Fill = !score.HasValue ? DotUnknown
-                : sc >= 85 ? DotGood
-                : sc >= 65 ? DotWarn
-                : DotBad;
 
-            StatusTxt.Text = !score.HasValue ? (arabic ? "يفحص..." : "Scanning")
-                : sc >= 85 ? (arabic ? "ممتازة" : "Optimal")
-                : sc >= 65 ? (arabic ? "طبيعية" : "Normal")
+            Brush activeBrush;
+            if (!score.HasValue)
+            {
+                activeBrush = (TryFindResource("MutedBrush") as Brush) ?? DotUnknown;
+            }
+            else if (sc >= 85)
+            {
+                activeBrush = (TryFindResource("GoodBrush") as Brush) ?? DotGood;
+            }
+            else if (sc >= 65)
+            {
+                activeBrush = (TryFindResource("WarnBrush") as Brush) ?? DotWarn;
+            }
+            else
+            {
+                activeBrush = (TryFindResource("BadBrush") as Brush) ?? DotBad;
+            }
+
+            StatusDot.Fill = activeBrush;
+            ScoreTxt.Text = score.HasValue ? $"{sc}%" : "--";
+            ScoreTxt.Foreground = score.HasValue ? activeBrush : ((TryFindResource("ForeBrush") as Brush) ?? DotUnknown);
+
+            StatusTxt.Text = !score.HasValue ? (arabic ? "جارٍ الفحص..." : "Scanning...")
+                : sc >= 85 ? (arabic ? "حالة ممتازة" : "Optimal")
+                : sc >= 65 ? (arabic ? "حالة جيدة" : "Normal")
                 : (arabic ? "تحتاج صيانة" : "Attention");
 
-            ThermCanvas.Children.Clear();
-            double barX = 28, barY = 6, barW = 20, barH = 200;
+            DrawCircularRing(score.HasValue ? sc : 0, activeBrush);
+        }
+
+        private void DrawCircularRing(int percent, Brush arcBrush)
+        {
+            RingCanvas.Children.Clear();
+
+            const double size = 148.0;
+            const double stroke = 11.0;
+            double radius = (size - stroke) / 2.0 - 4.0;
+            double cx = size / 2.0;
+            double cy = size / 2.0;
 
             var trackBrush = (TryFindResource("Panel2Brush") as Brush) ?? FallbackTrack;
-            var foreBrush = (TryFindResource("ForeBrush") as Brush) ?? FallbackFore;
 
-            var track = new Rectangle
+            // Background full track circle
+            var track = new Ellipse
             {
-                Width = barW,
-                Height = barH,
-                RadiusX = 10,
-                RadiusY = 10,
-                Fill = trackBrush
+                Width = radius * 2.0,
+                Height = radius * 2.0,
+                Stroke = trackBrush,
+                StrokeThickness = stroke
             };
-            Canvas.SetLeft(track, barX);
-            Canvas.SetTop(track, barY);
-            ThermCanvas.Children.Add(track);
+            Canvas.SetLeft(track, cx - radius);
+            Canvas.SetTop(track, cy - radius);
+            RingCanvas.Children.Add(track);
 
-            double fillH = barH * (sc / 100.0);
-            if (fillH > 10)
-            {
-                var fill = new Rectangle
-                {
-                    Width = barW,
-                    Height = fillH,
-                    RadiusX = 10,
-                    RadiusY = 10,
-                    Fill = FillGradient
-                };
-                Canvas.SetLeft(fill, barX);
-                Canvas.SetTop(fill, barY + (barH - fillH));
-                ThermCanvas.Children.Add(fill);
-            }
+            if (percent <= 0) return;
 
-            double tickX = barX + barW + 10;
-            const int ticks = 25;
-            for (int i = 0; i <= ticks; i++)
-            {
-                double ty = barY + (barH * i / ticks);
-                bool major = (i % 5) == 0;
-                ThermCanvas.Children.Add(new Line
-                {
-                    X1 = tickX,
-                    Y1 = ty,
-                    X2 = tickX + (major ? 12 : 6),
-                    Y2 = ty,
-                    Stroke = major ? MajorTickBrush : MinorTickBrush,
-                    StrokeThickness = 1
-                });
-            }
+            // Clamp 100% to 359.8 degrees to prevent degenerate 0-length ArcSegment
+            double sweepDeg = percent >= 100 ? 359.8 : (percent / 100.0) * 360.0;
+            double startRad = -Math.PI / 2.0;
+            double endRad = startRad + (sweepDeg * Math.PI / 180.0);
 
-            var pctLbl = new TextBlock
+            var startPt = new Point(cx + radius * Math.Cos(startRad), cy + radius * Math.Sin(startRad));
+            var endPt = new Point(cx + radius * Math.Cos(endRad), cy + radius * Math.Sin(endRad));
+
+            var figure = new PathFigure { StartPoint = startPt, IsClosed = false };
+            figure.Segments.Add(new ArcSegment
             {
-                Text = score.HasValue ? (sc + "%") : "--",
-                Foreground = foreBrush,
-                FontSize = 13.5,
-                FontWeight = FontWeights.Bold
+                Point = endPt,
+                Size = new Size(radius, radius),
+                IsLargeArc = sweepDeg > 180.0,
+                SweepDirection = SweepDirection.Clockwise
+            });
+
+            var geo = new PathGeometry();
+            geo.Figures.Add(figure);
+
+            var arc = new Path
+            {
+                Data = geo,
+                Stroke = arcBrush,
+                StrokeThickness = stroke,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
             };
-            Canvas.SetLeft(pctLbl, tickX + 16);
-            Canvas.SetTop(pctLbl, barY + (barH - Math.Max(20, fillH)) - 8);
-            ThermCanvas.Children.Add(pctLbl);
+            RingCanvas.Children.Add(arc);
         }
     }
 }
