@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace MouAlaCare.Models
 {
@@ -115,35 +115,6 @@ namespace MouAlaCare.Models
         public string Detail { get; set; }
         public string FixKey { get; set; }
         public string ActionLabel { get; set; }
-    }
-
-    public class ProcessRow
-    {
-        public int Pid { get; set; }
-        public string Name { get; set; }
-        public double MemoryMB { get; set; }
-        public double? CpuPercent { get; set; }
-        public string CpuText => CpuPercent.HasValue ? CpuPercent.Value.ToString("N1") + " %" : "--";
-        public int Threads { get; set; }
-        public string MemoryText => MemoryMB.ToString("N1") + " MB";
-    }
-
-    public class StartupAppRow
-    {
-        public string Name { get; set; }
-        public string State { get; set; }
-        public string Scope { get; set; }
-        public string Command { get; set; }
-        public bool IsHkcu { get; set; }
-        public bool IsDisabled { get; set; }
-    }
-
-    public class ServiceRow
-    {
-        public string Name { get; set; }
-        public string DisplayName { get; set; }
-        public string State { get; set; }
-        public string StartMode { get; set; }
     }
 
     public class DriverRow
@@ -266,52 +237,5 @@ namespace MouAlaCare.Models
         }
 
         public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
-    }
-
-    public class PublicIpInfo
-    {
-        public bool Success { get; set; }
-        public string Ip { get; set; } = "-";
-        public string Country { get; set; } = "-";
-        public string City { get; set; } = "-";
-        public string Isp { get; set; } = "-";
-        public string ActiveVpnAdapter { get; set; } = "";
-        public string Error { get; set; } = "";
-    }
-
-    public class WireGuardTunnelRow
-    {
-        public string Name { get; set; }
-        public string CountryCode { get; set; }
-        public string CountryDisplay { get; set; }
-        public string ConfigPath { get; set; }
-        public string Endpoint { get; set; }
-        public string StateText { get; set; }
-        public bool IsActive { get; set; }
-    }
-
-    public class VpnGateServerRow
-    {
-        public string HostName { get; set; }
-        public string Ip { get; set; }
-        public long Score { get; set; }
-        public int PingMs { get; set; }
-        public string PingText { get; set; }
-        public double SpeedMbps { get; set; }
-        public string SpeedText { get; set; }
-        public string CountryLong { get; set; }
-        public string CountryCode { get; set; }
-        public string CountryDisplay { get; set; }
-        public int Sessions { get; set; }
-        public string OpenVpnBase64 { get; set; }
-    }
-
-    public class WindowsVpnRow
-    {
-        public string Name { get; set; }
-        public string ServerAddress { get; set; }
-        public string TunnelType { get; set; }
-        public string Status { get; set; }
-        public bool IsConnected { get; set; }
     }
 }
