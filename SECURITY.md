@@ -1,28 +1,29 @@
 # Security Policy & Architecture
 
-## Security hardening in MouAla Care 9.8.1
+## Security hardening in MouAla Care 9.9.2 (Lean & Hardened Edition)
 
-MouAla Care currently requests Administrator elevation (`requireAdministrator`) because it performs system-administration tasks. This broad privilege model remains a known architectural risk; splitting the UI from a narrowly scoped privileged helper is still recommended.
+MouAla Care is a portable, single-file IT administration utility that requests Administrator elevation (`requireAdministrator`) to perform direct low-level diagnostics and system repair (NVMe/SATA SMART IOCTL, DISM/SFC, Security Event Log, Print Spooler, Firewall, and Registry).
 
-Current controls include:
+To minimize the attack surface of an elevated desktop utility, **v9.9.0+** removes the entire VPN module (zero built-in HTTP clients, zero volunteer VPN Gate L2TP endpoints, zero third-party tunnel configuration parsers) as well as all unused legacy code and elevated CMD/PowerShell shell shortcuts.
 
-1. **Protected elevated-script storage:** Temporary PowerShell scripts, service backups, and WireGuard profiles are stored under `%ProgramData%\MouAlaCare\Protected`. ACL application is fail-closed: the application refuses to use the directory if ACL hardening, owner verification, explicit SYSTEM/Administrators access verification, or reparse-point checks fail. The `Scripts` directory receives its own verified ACL.
-2. **Executable path & Authenticode restrictions:** Windows tools are resolved to absolute paths. Installed VPN executables (`warp-cli.exe`, `wireguard.exe`, `ProtonVPN`) are accepted only under Windows or Program Files roots with zero reparse points AND a valid Authenticode digital signature verified via `WinVerifyTrust`. The `winget.exe` App Execution Alias is accepted only when it is a Windows `AppExecLink` reparse point whose metadata identifies the official `Microsoft.DesktopAppInstaller_8wekyb3d8bbwe` package family.
-3. **Argument-safe execution:** `RunHiddenArgs`, `RunConsoleTool`, and `RunConsoleTools` pass discrete arguments using `ProcessStartInfo.ArgumentList` or PowerShell array splatting with trusted absolute executable paths. Legacy `RunCmd` and string-argument `RunHidden` interfaces were removed in v9.8.1, and Winget has no PATH fallback.
-4. **Strict input validation:** Printer names, service names, Winget package IDs, DNS servers, hostnames, and computer names are validated before use.
-5. **VPN config validation:** OpenVPN directives and WireGuard keys use allowlists. OpenVPN remote host/port/protocol fields are checked, nested or malformed inline blocks are rejected, and duplicate WireGuard keys / duplicate Interface sections are rejected.
-6. **Data handling & browser-free reporting:** Elevated headless browser PDF generation has been removed in favor of clean, self-contained HTML reports. CSV formula prefixes are neutralized, `HttpClient` enforces an 8 MB response cap, and diagnostic logging redacts product keys and VPN private keys.
-7. **Dependency auditing:** Application and test projects enable NuGet auditing; moderate and higher vulnerability advisories are treated as build errors.
-8. **Build validation:** GitHub Actions runs source validation, NuGet restore/audit, tests, and Windows x64 publishing. SHA-256 output supports integrity comparison but does not authenticate the publisher; Authenticode signing is still recommended.
+### Active security controls
 
-## Known limitations before public release
+1. **Zero outbound network engine:** MouAla Care itself makes no background or built-in HTTP requests. External network actions occur only when the operator explicitly launches Windows tools (`winget.exe`, `ping.exe`, `pathping.exe`, TCP port tester, or Windows Update optional features). Unused `"https://"` shell URI handling is removed from `ResolveExe`.
+2. **Fail-closed protected storage (`%ProgramData%\MouAlaCare`):** Temporary elevated PowerShell scripts, staged Winget import manifests, and service startup backups (`services_backup.json`) are stored under `%ProgramData%\MouAlaCare\Protected`. `SystemEngine.GetProtectedDirectory()` enforces `SYSTEM` and `Administrators`-only DACLs with inheritance disabled, owner verification, and full reparse-point path rejection on `%ProgramData%\MouAlaCare`, `Protected`, and `Scripts`. Legacy admin-owned root folders inheriting default Windows `ProgramData` read/append permissions without non-admin delete/modify/takeover rights are upgraded safely once; any non-admin owner or write/modify/delete permission fails closed.
+3. **TOCTOU-resistant Winget JSON import & verified `runas` path:** `ReadAndInspectWingetImportFile` enforces a 1 MB size cap, rejects reparse-point paths, and validates every package identifier and source. After user confirmation, `RunWingetImportFromValidatedJson` stages the audited JSON inside admin-only `%ProgramData%\MouAlaCare\Protected` and removes it in a `finally` block. User-scope package retries (`-1978335107`) invoke `runas.exe /trustlevel:0x20000` with the verified `$wg` executable path rather than a bare `PATH` lookup.
+4. **Strict cleanup & Print Spooler allowlists (`SystemEngine.Cleanup.cs`, `ItEngineerEngine.cs`):** `IsSafeCleanupPath` restricts deletion to explicitly allowlisted temp/cache paths (`%LOCALAPPDATA%\Temp`, GPU shader caches, Explorer thumbnails, Edge/Chrome cache, `%ProgramData%\Microsoft\Windows\WER`, and `%WINDIR%\Temp`), verifies ancestor chains against reparse points (`HasReparsePointInExistingPath`), skips reparse points at every depth, preserves files newer than 24 hours, and deletes subdirectories only when empty. `ClearPrintSpoolerQueue` likewise enforces reparse-point guards on `System32\spool\PRINTERS`.
+5. **Executable resolution, Authenticode & non-elevated report opening (`SystemEngine.ProcessRunner.cs`):** All bare executable names resolve to absolute paths under `System32` or `Windows`. Packaged `winget.exe` binaries require both trusted root containment and valid Authenticode signature verification (`WinVerifyTrust`); the `winget.exe` App Execution Alias is accepted only when `FSCTL_GET_REPARSE_POINT` confirms `IO_REPARSE_TAG_APPEXECLINK` for `Microsoft.DesktopAppInstaller_8wekyb3d8bbwe`. Exported `.html`/`.csv`/`.txt` reports and folders open via `explorer.exe` (`ArgumentList`, `UseShellExecute = false`) so the desktop shell opens browsers non-elevated.
+6. **Argument-safe execution & disk-free product key handling:** Legacy `RunCmd` and string-argument `RunHidden` interfaces remain removed. All commands pass discrete arguments via `ProcessStartInfo.ArgumentList` or single-quoted PowerShell array splatting with capped output (`4 MB`) and distinct `-2` timeout reporting. Windows product key activation (`slmgr.vbs /ipk` & `/ato`) runs directly via `RunHiddenArgs("cscript.exe", ...)` without writing keys to temporary `.ps1` files, clearing the input field immediately and redacting product keys from output/logs.
+7. **Protected process termination (`SecurityAuditEngine.TryTerminateConnectionProcess`):** Terminating a process from the Active Connections audit enforces a critical Windows process blocklist (`lsass`, `csrss`, `wininit`, `services`, `svchost`, `dwm`, `MsMpEng`, `MouAla_Care`, etc.), verifies PID-to-process-name match against PID reuse, and disposes handles properly.
+8. **USB Portable Mode & single-instance defense-in-depth (`SystemEngine.cs`, `App.xaml.cs`):** `portable.flag` routes only user preferences (`settings.json`), redacted logs (`error.log`), and exported reports to `.\PortableData` with reparse-point and 256 KB settings-file size checks. Single-instance `Mutex` and `EventWaitHandle` objects use `SYSTEM` + `Administrators` ACLs (`MutexAcl`/`EventWaitHandleAcl`) with graceful fallback against local DoS.
+9. **Supply-chain & CI validation:** Both projects enable `NuGetAudit` (`moderate`+, transitive included) with `WarningsAsErrors` (`NU1901–NU1904`) and lockfile support. `.github/workflows/ci-release.yml` pins all Actions to immutable commit SHAs and enforces `contents: read`, `persist-credentials: false`, job timeouts, `tools/validate_source.py` structural/syntax/regression checks, all **89 xUnit tests**, and SHA-256 checksum publishing.
 
-- The application still runs its full UI and engine elevated.
-- Windows ACL behavior and actual process execution must be tested on supported Windows versions.
-- CI actions are referenced by major tags rather than immutable commit SHAs.
-- VPN Gate remains a volunteer-server L2TP option with a public pre-shared key and optional encryption; it is not a privacy guarantee and requires explicit user confirmation.
-- The package has not been Authenticode-signed.
+## Known limitations
+
+- The application runs its WPF UI and engines in a single elevated process (`requireAdministrator`).
+- Published binaries are not yet Authenticode-signed (SHA-256 verifies integrity only, not publisher identity).
+- GitHub Actions are pinned to immutable commit SHAs (the version is noted in a comment). Update them deliberately after reviewing upstream changes.
 
 ## Reporting a vulnerability
 
-Please do not publish exploit details in a public issue. Report vulnerabilities privately through the repository's GitHub Security Advisories.
+Please do not publish exploit details in a public issue. Report vulnerabilities privately through the repository's **GitHub Security Advisories** tab.

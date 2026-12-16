@@ -1,10 +1,10 @@
 @echo off
 setlocal
-title MouAla Care v9.8.1 - 1-Click Test ^& Build
+title MouAla Care v9.9.2 - 1-Click Test ^& Build
 cd /d "%~dp0"
 
 echo ============================================================================
-echo   MouAla Care v9.8.1 (Security Hardened - .NET 10 LTS)
+echo   MouAla Care v9.9.2 (Security Hardened - .NET 10 LTS)
 echo   1-Click Restore, Security Tests ^& EXE Build
 echo ============================================================================
 echo.
