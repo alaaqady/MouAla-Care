@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -63,7 +63,13 @@ namespace MouAlaCare.Services
             try
             {
                 string devicePath = $@"\\.\PhysicalDrive{diskNumber}";
-                using (var handle = CreateFile(devicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero))
+                var handle = CreateFile(devicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+                if (handle == null || handle.IsInvalid)
+                {
+                    handle?.Dispose();
+                    handle = CreateFile(devicePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+                }
+                using (handle)
                 {
                     if (handle == null || handle.IsInvalid)
                     {
@@ -226,6 +232,10 @@ namespace MouAlaCare.Services
                         else if (attrs.TryGetValue(233, out var a233) && a233.Current <= 100 && a233.Current > 0)
                         {
                             hasWear = true; wearRem = a233.Current; wearUsed = 100 - a233.Current;
+                        }
+                        else if (attrs.TryGetValue(230, out var a230) && a230.Current <= 100 && a230.Current > 0)
+                        {
+                            hasWear = true; wearRem = a230.Current; wearUsed = 100 - a230.Current;
                         }
                         else if (attrs.TryGetValue(245, out var a245) && a245.Current <= 100 && a245.Current > 0)
                         {

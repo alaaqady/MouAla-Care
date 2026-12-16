@@ -1,16 +1,6 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
-using System.Linq;
-using System.Management;
-using System.Net;
-using System.Net.NetworkInformation;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.Json;
-using System.Threading.Tasks;
-using Microsoft.Win32;
 using MouAlaCare.Models;
 
 namespace MouAlaCare.Services
@@ -53,7 +43,8 @@ namespace MouAlaCare.Services
                 {
                     if (!di.IsReady) continue;
                     string rb = Path.Combine(di.RootDirectory.FullName, "$Recycle.Bin");
-                    if (Directory.Exists(rb)) total += MeasureDirectorySafe(rb, null, null);
+                    if (Directory.Exists(rb) && !HasReparsePointInExistingPath(rb))
+                        total += MeasureDirectorySafe(rb, null, null);
                 }
                 return total;
             }
@@ -62,7 +53,7 @@ namespace MouAlaCare.Services
             {
                 foreach (var p in cat.Paths)
                 {
-                    if (!string.IsNullOrWhiteSpace(p) && Directory.Exists(p))
+                    if (!string.IsNullOrWhiteSpace(p) && Directory.Exists(p) && IsSafeCleanupPath(p))
                         sum += MeasureDirectorySafe(p, cat.Filter, CleanupCutoffUtc(cat));
                 }
             }
@@ -77,7 +68,8 @@ namespace MouAlaCare.Services
             double bytes = 0;
             try
             {
-                var opts = new System.IO.EnumerationOptions
+                if (HasReparsePointInExistingPath(root)) return 0;
+                var opts = new EnumerationOptions
                 {
                     IgnoreInaccessible = true,
                     RecurseSubdirectories = string.IsNullOrEmpty(filter),
@@ -88,6 +80,7 @@ namespace MouAlaCare.Services
                 {
                     try
                     {
+                        if (IsReparsePoint(file)) continue;
                         var info = new FileInfo(file);
                         if (cutoffUtc.HasValue && info.LastWriteTimeUtc > cutoffUtc.Value) continue;
                         bytes += info.Length;
@@ -104,7 +97,7 @@ namespace MouAlaCare.Services
         private static double DeleteDirectoryContentsSafe(string root, DateTime? cutoffUtc)
         {
             double deleted = 0;
-            var opts = new System.IO.EnumerationOptions
+            var opts = new EnumerationOptions
             {
                 IgnoreInaccessible = true,
                 RecurseSubdirectories = false,
@@ -139,24 +132,47 @@ namespace MouAlaCare.Services
             return deleted;
         }
 
-        // Cleanup may only touch folders UNDER these roots and never a root itself.
-        // Protects against a misconfigured TEMP (e.g. pointing at the profile or Desktop).
-        private static bool IsSafeCleanupPath(string path)
+        // Strict allowlist (v9.8.2): cleanup may ONLY touch known temp/cache directories
+        // and refuses any path containing a reparse point (symlink/junction) anywhere in its chain.
+        public static bool IsSafeCleanupPath(string path)
         {
             try
             {
+                if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path)) return false;
                 string full = Path.GetFullPath(path).TrimEnd('\\');
-                foreach (var root in new[]
+                if (HasReparsePointInExistingPath(full)) return false;
+
+                string la = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string pd = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                string wd = WindowsDir;
+
+                var allowedExactOrSubtree = new List<string>();
+                if (!string.IsNullOrEmpty(la))
                 {
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                    WindowsDir
-                })
+                    allowedExactOrSubtree.Add(Path.Combine(la, "Temp"));
+                    allowedExactOrSubtree.Add(Path.Combine(la, "D3DSCache"));
+                    allowedExactOrSubtree.Add(Path.Combine(la, @"NVIDIA\DXCache"));
+                    allowedExactOrSubtree.Add(Path.Combine(la, @"NVIDIA\GLCache"));
+                    allowedExactOrSubtree.Add(Path.Combine(la, @"AMD\DxCache"));
+                    allowedExactOrSubtree.Add(Path.Combine(la, @"Microsoft\Windows\Explorer"));
+                    allowedExactOrSubtree.Add(Path.Combine(la, @"Microsoft\Edge\User Data\Default\Cache\Cache_Data"));
+                    allowedExactOrSubtree.Add(Path.Combine(la, @"Google\Chrome\User Data\Default\Cache\Cache_Data"));
+                }
+                if (!string.IsNullOrEmpty(pd))
                 {
-                    if (string.IsNullOrEmpty(root)) continue;
-                    string r = Path.GetFullPath(root).TrimEnd('\\');
-                    if (full.Length > r.Length &&
-                        full.StartsWith(r + "\\", StringComparison.OrdinalIgnoreCase))
+                    allowedExactOrSubtree.Add(Path.Combine(pd, @"Microsoft\Windows\WER\ReportArchive"));
+                    allowedExactOrSubtree.Add(Path.Combine(pd, @"Microsoft\Windows\WER\ReportQueue"));
+                }
+                if (!string.IsNullOrEmpty(wd))
+                {
+                    allowedExactOrSubtree.Add(Path.Combine(wd, "Temp"));
+                }
+
+                foreach (var allowed in allowedExactOrSubtree)
+                {
+                    string norm = Path.GetFullPath(allowed).TrimEnd('\\');
+                    if (string.Equals(full, norm, StringComparison.OrdinalIgnoreCase) ||
+                        full.StartsWith(norm + "\\", StringComparison.OrdinalIgnoreCase))
                         return true;
                 }
                 return false;
@@ -174,7 +190,6 @@ namespace MouAlaCare.Services
                     30000);
                 double after = MeasureCategoryBytes(cat);
                 double freed = Math.Max(0, before - after);
-                // If the command failed and nothing changed, report zero rather than the pre-clean size.
                 return res.ExitCode == 0 || freed > 0 ? freed : 0;
             }
 
@@ -188,10 +203,9 @@ namespace MouAlaCare.Services
                     if (!IsSafeCleanupPath(p)) continue;
                     try
                     {
-                        if (IsReparsePoint(p)) continue;
                         if (!string.IsNullOrEmpty(cat.Filter))
                         {
-                            var opts = new System.IO.EnumerationOptions
+                            var opts = new EnumerationOptions
                             {
                                 IgnoreInaccessible = true,
                                 RecurseSubdirectories = false,

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -105,7 +105,7 @@ namespace MouAlaCare.Services
             catch { return false; }
         }
 
-        private static bool HasReparsePointInExistingPath(string path)
+        public static bool HasReparsePointInExistingPath(string path)
         {
             try
             {
@@ -148,9 +148,6 @@ namespace MouAlaCare.Services
             }
             catch { return false; }
         }
-
-        private static bool IsUnderTrustedSystemOrProgramFiles(string fullPath)
-            => IsTrustedInstalledExecutablePath(fullPath);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern SafeFileHandle CreateFileW(
@@ -271,8 +268,7 @@ namespace MouAlaCare.Services
         {
             "ms-settings:",
             "windowsdefender:",
-            "shell:::",
-            "https://"
+            "shell:::"
         };
 
         public static string ResolveExe(string name)
@@ -555,19 +551,90 @@ namespace MouAlaCare.Services
                 RunPowerShell(sb.ToString(), string.IsNullOrWhiteSpace(title) ? "Console Tools" : title);
         }
 
+        // SECURITY (v9.9.1): Stage inspected Winget JSON into admin-only Protected storage
+        // so the file cannot be swapped between audit confirmation and elevated `winget import -i`.
+        public static void RunWingetImportFromValidatedJson(string validatedJson, string title = "Winget Import")
+        {
+            if (string.IsNullOrWhiteSpace(validatedJson)) return;
+
+            string wg = ResolveSystemExe("winget.exe");
+            if (string.IsNullOrEmpty(wg))
+            {
+                System.Windows.MessageBox.Show(
+                    "A trusted Microsoft Winget executable was not found.",
+                    "MouAla Care", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                return;
+            }
+            if (ResolveSystemExe("powershell.exe") == null) return;
+
+            string stagedJson = Path.Combine(GetProtectedDirectory(), $"winget_import_{Guid.NewGuid():N}.json");
+            File.WriteAllText(stagedJson, validatedJson, new UTF8Encoding(false));
+
+            var sb = new StringBuilder();
+            sb.AppendLine("$wg = " + QuotePsSingle(wg));
+            sb.AppendLine("$staged = " + QuotePsSingle(stagedJson));
+            sb.AppendLine("try {");
+            sb.AppendLine("  $toolArgs = @('import', '-i', $staged, '--accept-package-agreements', '--accept-source-agreements')");
+            sb.AppendLine("  Write-Host ('> ' + $wg + ' ' + ($toolArgs -join ' ')) -ForegroundColor DarkGray");
+            sb.AppendLine("  & $wg @toolArgs");
+            sb.AppendLine("  $ec = $LASTEXITCODE");
+            sb.AppendLine("  if ($ec -eq 0) { Write-Host '[OK] Winget import completed successfully (Exit Code: 0).' -ForegroundColor Green } else { Write-Host ('[!] Finished with Exit Code: ' + $ec) -ForegroundColor Yellow }");
+            sb.AppendLine("} finally {");
+            sb.AppendLine("  Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue");
+            sb.AppendLine("}");
+
+            RunPowerShell(sb.ToString(), string.IsNullOrWhiteSpace(title) ? "Winget Import" : title);
+        }
+
+        private static bool IsNonExecutableDocumentOrFolder(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path)) return false;
+            if (Directory.Exists(path)) return true;
+            if (File.Exists(path))
+            {
+                string ext = Path.GetExtension(path).ToLowerInvariant();
+                return ext == ".html" || ext == ".htm" || ext == ".csv" || ext == ".txt";
+            }
+            return false;
+        }
+
         public static void RunTool(string target, string args = "")
         {
             string exe = ResolveExe(target);
             if (exe == null) return;
             string safeArgs = args ?? "";
-            // Explorer receives a single path argument; quote paths containing spaces.
-            if (string.Equals(Path.GetFileName(exe), "explorer.exe", StringComparison.OrdinalIgnoreCase)
-                && safeArgs.Contains(" ")
-                && !safeArgs.StartsWith("\"")
-                && !safeArgs.StartsWith("shell:::", StringComparison.OrdinalIgnoreCase))
+
+            // SECURITY (v9.9.1): Open documents (.html/.csv/.txt) and folders via explorer.exe with ArgumentList
+            // so the desktop Explorer shell opens browsers/folders non-elevated without UseShellExecute elevation leaks.
+            if (IsNonExecutableDocumentOrFolder(exe))
             {
-                safeArgs = "\"" + safeArgs.Replace("\"", "") + "\"";
+                string explorer = ResolveSystemExe("explorer.exe");
+                if (explorer == null) return;
+                var psiDoc = new ProcessStartInfo
+                {
+                    FileName = explorer,
+                    UseShellExecute = false,
+                    WorkingDirectory = SystemDir
+                };
+                psiDoc.ArgumentList.Add(exe);
+                Process.Start(psiDoc);
+                return;
             }
+
+            if (string.Equals(Path.GetFileName(exe), "explorer.exe", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(safeArgs))
+            {
+                var psiExp = new ProcessStartInfo
+                {
+                    FileName = exe,
+                    UseShellExecute = false,
+                    WorkingDirectory = SystemDir
+                };
+                psiExp.ArgumentList.Add(safeArgs.Trim('"'));
+                Process.Start(psiExp);
+                return;
+            }
+
             Process.Start(new ProcessStartInfo
             {
                 FileName = exe,

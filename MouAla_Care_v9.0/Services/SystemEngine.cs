@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -24,15 +24,111 @@ namespace MouAlaCare.Services
             get
             {
                 var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-                return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "9.8.1";
+                return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "9.9.2";
+            }
+        }
+
+        public const string PortableFlagFileName = "portable.flag";
+
+        public static bool IsPortableMode => IsPortableModeEnabled(AppContext.BaseDirectory);
+
+        public static bool IsPortableModeEnabled(string appBaseDir)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(appBaseDir)) return false;
+                string fullBase = Path.GetFullPath(appBaseDir);
+                if (HasReparsePointInExistingPath(fullBase)) return false;
+                string flag = Path.Combine(fullBase, PortableFlagFileName);
+                return File.Exists(flag) && !IsReparsePoint(flag);
+            }
+            catch { return false; }
+        }
+
+        public static (bool IsPortable, string DataDir, string ReportsDir) ResolveStoragePaths(string appBaseDir)
+        {
+            if (IsPortableModeEnabled(appBaseDir))
+            {
+                string fullBase = Path.GetFullPath(appBaseDir);
+                string dataDir = Path.Combine(fullBase, "PortableData");
+                string reportsDir = Path.Combine(dataDir, "Reports");
+                return (true, dataDir, reportsDir);
+            }
+
+            string defaultData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MouAlaCare");
+            string defaultReports = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MouAlaCare");
+            return (false, defaultData, defaultReports);
+        }
+
+        public static (bool Success, string Message) SetPortableMode(bool enable, bool arabic, string appBaseDir = null, AppSettings currentSettings = null)
+        {
+            try
+            {
+                string root = Path.GetFullPath(string.IsNullOrWhiteSpace(appBaseDir) ? AppContext.BaseDirectory : appBaseDir);
+                if (HasReparsePointInExistingPath(root))
+                {
+                    return (false, arabic
+                        ? "تعذّر تغيير وضع الفلاشة المحمول لأن مجلد البرنامج يحتوي على رابط رمزي."
+                        : "Refusing to toggle Portable Mode inside a reparse-point directory.");
+                }
+
+                string flagPath = Path.Combine(root, PortableFlagFileName);
+                if (enable)
+                {
+                    string portableData = Path.Combine(root, "PortableData");
+                    string portableReports = Path.Combine(portableData, "Reports");
+                    Directory.CreateDirectory(portableData);
+                    Directory.CreateDirectory(portableReports);
+                    File.WriteAllText(
+                        flagPath,
+                        "# MouAla Care Portable Mode flag - settings, logs and reports are stored in .\\PortableData" + Environment.NewLine,
+                        new UTF8Encoding(false));
+
+                    if (currentSettings != null)
+                    {
+                        string portableSettings = Path.Combine(portableData, "settings.json");
+                        string tmp = portableSettings + ".tmp";
+                        string json = JsonSerializer.Serialize(currentSettings, new JsonSerializerOptions { WriteIndented = true });
+                        File.WriteAllText(tmp, json, Encoding.UTF8);
+                        File.Move(tmp, portableSettings, true);
+                    }
+
+                    return (true, arabic
+                        ? $"تم تفعيل وضع الفلاشة المحمول (portable.flag). سيتم حفظ الإعدادات والتقارير داخل:\n{portableData}"
+                        : $"Portable Mode enabled (portable.flag). Settings, logs and reports will be stored in:\n{portableData}");
+                }
+                else
+                {
+                    if (File.Exists(flagPath))
+                        File.Delete(flagPath);
+
+                    return (true, arabic
+                        ? "تم إيقاف وضع الفلاشة المحمول وحذف ملف portable.flag. عاد الحفظ إلى مجلدات المستخدم القياسية."
+                        : "Portable Mode disabled (portable.flag removed). Storage returned to standard user folders.");
+                }
+            }
+            catch (Exception ex)
+            {
+                return (false, (arabic
+                    ? "تعذّر تعديل ملف portable.flag (قد يكون القرص للقراءة فقط): "
+                    : "Could not update portable.flag (media may be read-only): ") + ex.Message);
             }
         }
 
         public static string GetDataDirectory()
         {
-            string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MouAlaCare");
-            Directory.CreateDirectory(d);
-            return d;
+            var resolved = ResolveStoragePaths(AppContext.BaseDirectory);
+            try
+            {
+                Directory.CreateDirectory(resolved.DataDir);
+                return resolved.DataDir;
+            }
+            catch
+            {
+                string fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MouAlaCare");
+                Directory.CreateDirectory(fallback);
+                return fallback;
+            }
         }
 
         public static bool IsReparsePoint(string path)
@@ -104,7 +200,67 @@ namespace MouAlaCare.Services
             return hasAdminOrSystem;
         }
 
-        private static void ApplyAndVerifyProtectedDirectoryAcl(string path)
+        public static bool IsAdminOrSystemOwner(DirectorySecurity security)
+        {
+            var owner = security?.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            if (owner == null) return false;
+            var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            return owner.Equals(adminsSid) || owner.Equals(systemSid);
+        }
+
+        public static bool HasNonAdminWriteRule(DirectorySecurity security, bool allowInheritedProgramDataAppend = false)
+        {
+            if (security == null) return true;
+            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var creatorOwnerSid = new SecurityIdentifier(WellKnownSidType.CreatorOwnerSid, null);
+            var usersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+
+            // Atomic write/delete/ACL bits only (never composite FullControl/Modify which include Read bits).
+            const uint atomicWriteOrControlMask =
+                (uint)FileSystemRights.WriteData |
+                (uint)FileSystemRights.AppendData |
+                (uint)FileSystemRights.WriteExtendedAttributes |
+                (uint)FileSystemRights.WriteAttributes |
+                (uint)FileSystemRights.DeleteSubdirectoriesAndFiles |
+                (uint)FileSystemRights.Delete |
+                (uint)FileSystemRights.ChangePermissions |
+                (uint)FileSystemRights.TakeOwnership |
+                0x50000000u; // GENERIC_WRITE | GENERIC_ALL
+
+            const uint destructiveOrControlMask =
+                (uint)FileSystemRights.DeleteSubdirectoriesAndFiles |
+                (uint)FileSystemRights.Delete |
+                (uint)FileSystemRights.ChangePermissions |
+                (uint)FileSystemRights.TakeOwnership |
+                0x10000000u; // GENERIC_ALL
+
+            foreach (FileSystemAccessRule r in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            {
+                if (r.AccessControlType != AccessControlType.Allow) continue;
+                bool isPriv = r.IdentityReference.Equals(systemSid) || r.IdentityReference.Equals(adminsSid);
+                if (isPriv) continue;
+                if (r.IdentityReference.Equals(creatorOwnerSid) && r.IsInherited) continue;
+
+                uint mask = unchecked((uint)r.FileSystemRights);
+
+                // Default Windows C:\ProgramData inherits BUILTIN\Users:(CI)(WD,AD,WEA,WA) without Delete/Modify/FullControl.
+                // Permit safe one-time hardening of an already admin-owned legacy C:\ProgramData\MouAlaCare root.
+                if (allowInheritedProgramDataAppend && r.IsInherited && r.IdentityReference.Equals(usersSid))
+                {
+                    if ((mask & destructiveOrControlMask) != 0)
+                        return true;
+                    continue;
+                }
+
+                if ((mask & atomicWriteOrControlMask) != 0)
+                    return true;
+            }
+            return false;
+        }
+
+        private static void ApplyAndVerifyProtectedDirectoryAcl(string path, bool allowLegacyReadOnlyUpgrade = false)
         {
             EnsureNoReparsePointInPath(path);
             var dirInfo = new DirectoryInfo(path);
@@ -112,16 +268,19 @@ namespace MouAlaCare.Services
 
             if (dirInfo.Exists)
             {
-                // Refuse to "repair" an existing directory that grants access to non-admin users.
                 var existing = FileSystemAclExtensions.GetAccessControl(dirInfo);
                 if (!HasOnlyAdminOrSystemRules(existing))
-                    throw new UnauthorizedAccessException("Existing protected directory grants access to non-admin accounts: " + path);
-                // Ensure explicit protected DACL & admin owner (handles inherited subdirs from older releases)
+                {
+                    bool safeLegacyUpgrade = allowLegacyReadOnlyUpgrade
+                        && IsAdminOrSystemOwner(existing)
+                        && !HasNonAdminWriteRule(existing, allowInheritedProgramDataAppend: true);
+                    if (!safeLegacyUpgrade)
+                        throw new UnauthorizedAccessException("Existing protected directory grants access to non-admin accounts: " + path);
+                }
                 FileSystemAclExtensions.SetAccessControl(dirInfo, desired);
             }
             else
             {
-                // Create with restrictive descriptor atomically, then enforce explicit protected DACL
                 dirInfo.Create(desired);
                 FileSystemAclExtensions.SetAccessControl(new DirectoryInfo(path), desired);
             }
@@ -130,10 +289,7 @@ namespace MouAlaCare.Services
             if (!verified.AreAccessRulesProtected || !HasOnlyAdminOrSystemRules(verified))
                 throw new UnauthorizedAccessException("Protected directory ACL verification failed: " + path);
 
-            var owner = verified.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
-            var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-            if (owner == null || (!owner.Equals(adminsSid) && !owner.Equals(systemSid)))
+            if (!IsAdminOrSystemOwner(verified))
                 throw new UnauthorizedAccessException("Protected directory has an unexpected owner: " + path);
 
             EnsureNoReparsePointInPath(path);
@@ -149,23 +305,54 @@ namespace MouAlaCare.Services
             string protectedDir = Path.Combine(appRoot, "Protected");
             EnsureNoReparsePointInPath(programData);
 
-            // Create appRoot atomically with restricted ACL on fresh installs; if it already exists
-            // from an earlier release, verify it is not a reparse point and enforce strict ACL on Protected.
             var appRootInfo = new DirectoryInfo(appRoot);
             if (!appRootInfo.Exists)
                 appRootInfo.Create(BuildProtectedDirectorySecurity());
-            else
-                EnsureNoReparsePointInPath(appRoot);
 
-            ApplyAndVerifyProtectedDirectoryAcl(protectedDir);
+            ApplyAndVerifyProtectedDirectoryAcl(appRoot, allowLegacyReadOnlyUpgrade: true);
+            ApplyAndVerifyProtectedDirectoryAcl(protectedDir, allowLegacyReadOnlyUpgrade: false);
             return protectedDir;
         }
 
         public static string GetScriptsDirectory()
         {
             string scriptsDir = Path.Combine(GetProtectedDirectory(), "Scripts");
-            ApplyAndVerifyProtectedDirectoryAcl(scriptsDir);
+            ApplyAndVerifyProtectedDirectoryAcl(scriptsDir, allowLegacyReadOnlyUpgrade: false);
             return scriptsDir;
+        }
+
+        public const long MaxWingetImportBytes = 1024 * 1024; // 1 MB cap
+        public const long MaxSettingsFileBytes = 256 * 1024;  // 256 KB cap
+
+        private static readonly System.Text.RegularExpressions.Regex WindowsProductKeyRegex =
+            new System.Text.RegularExpressions.Regex(@"^[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}$",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        public static bool IsValidWindowsProductKey(string key)
+            => !string.IsNullOrWhiteSpace(key) && WindowsProductKeyRegex.IsMatch(key.Trim().ToUpperInvariant());
+
+        // SECURITY (v9.9.1): Validate file path, reparse points, and size cap before reading Winget JSON.
+        public static (bool Valid, string RawJson, List<string> PackageIds, List<string> Sources, bool HasNonOfficialSource, string Error) ReadAndInspectWingetImportFile(string filePath)
+        {
+            var emptyPkgs = new List<string>();
+            var emptySrcs = new List<string>();
+            if (string.IsNullOrWhiteSpace(filePath) || !Path.IsPathRooted(filePath) || !File.Exists(filePath))
+                return (false, "", emptyPkgs, emptySrcs, false, "JSON file was not found.");
+            if (HasReparsePointInExistingPath(filePath))
+                return (false, "", emptyPkgs, emptySrcs, false, "Refusing to read a Winget JSON file through a reparse point.");
+            try
+            {
+                var fi = new FileInfo(filePath);
+                if (fi.Length <= 0 || fi.Length > MaxWingetImportBytes)
+                    return (false, "", emptyPkgs, emptySrcs, false, "JSON file is empty or exceeds the 1 MB safety limit.");
+                string rawJson = File.ReadAllText(filePath, Encoding.UTF8);
+                var audit = InspectWingetImportJson(rawJson);
+                return (audit.Valid, rawJson, audit.PackageIds, audit.Sources, audit.HasNonOfficialSource, audit.Error);
+            }
+            catch (Exception ex)
+            {
+                return (false, "", emptyPkgs, emptySrcs, false, "Could not read JSON file: " + ex.Message);
+            }
         }
 
         // SECURITY (v9.4.0): Inspect Winget import JSON before running elevated `winget import -i`
@@ -232,26 +419,43 @@ namespace MouAlaCare.Services
 
         public static string GetReportsDirectory()
         {
-            string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MouAlaCare");
-            Directory.CreateDirectory(d);
-            return d;
+            var resolved = ResolveStoragePaths(AppContext.BaseDirectory);
+            try
+            {
+                Directory.CreateDirectory(resolved.ReportsDir);
+                return resolved.ReportsDir;
+            }
+            catch
+            {
+                string fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MouAlaCare");
+                Directory.CreateDirectory(fallback);
+                return fallback;
+            }
         }
 
         public static AppSettings LoadSettings()
         {
             try
             {
-                string p = Path.Combine(GetDataDirectory(), "settings.json");
+                string dataDir = GetDataDirectory();
+                if (HasReparsePointInExistingPath(dataDir))
+                    return new AppSettings();
+
+                string p = Path.Combine(dataDir, "settings.json");
                 if (!File.Exists(p))
                 {
                     // Migrate settings seamlessly from legacy folder if present
                     string legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VortexFix", "settings.json");
-                    if (File.Exists(legacy)) p = legacy;
+                    if (File.Exists(legacy) && !HasReparsePointInExistingPath(legacy)) p = legacy;
                 }
-                if (File.Exists(p))
+                if (File.Exists(p) && !HasReparsePointInExistingPath(p))
                 {
-                    var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(p, Encoding.UTF8));
-                    if (s != null) return s;
+                    var fi = new FileInfo(p);
+                    if (fi.Length > 0 && fi.Length <= MaxSettingsFileBytes)
+                    {
+                        var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(p, Encoding.UTF8));
+                        if (s != null) return s;
+                    }
                 }
             }
             catch { }
@@ -262,10 +466,20 @@ namespace MouAlaCare.Services
         {
             try
             {
-                string p = Path.Combine(GetDataDirectory(), "settings.json");
+                string dataDir = GetDataDirectory();
+                if (HasReparsePointInExistingPath(dataDir)) return;
+
+                string p = Path.Combine(dataDir, "settings.json");
                 string tmp = p + ".tmp";
+                if (IsReparsePoint(p) || IsReparsePoint(tmp)) return;
+
                 string json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(tmp, json, Encoding.UTF8);
+                if (IsReparsePoint(p))
+                {
+                    try { File.Delete(tmp); } catch { }
+                    return;
+                }
                 File.Move(tmp, p, true);
             }
             catch { }

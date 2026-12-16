@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -13,27 +13,6 @@ namespace MouAlaCare.Services
 {
     public static class SecurityAuditEngine
     {
-        private static string GetJsonString(JsonElement el, string prop)
-        {
-            if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty(prop, out var v))
-            {
-                if (v.ValueKind == JsonValueKind.String) return v.GetString() ?? "";
-                if (v.ValueKind == JsonValueKind.Null || v.ValueKind == JsonValueKind.Undefined) return "";
-                return v.ToString();
-            }
-            return "";
-        }
-
-        private static int GetJsonInt(JsonElement el, string prop)
-        {
-            if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty(prop, out var v))
-            {
-                if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n)) return n;
-                if (v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString(), out int n2)) return n2;
-            }
-            return 0;
-        }
-
         // 1. Local Administrators Group Audit via native WMI (SID S-1-5-32-544, zero PowerShell startup overhead)
         public static List<AdminMemberRow> GetLocalAdministrators()
         {
@@ -305,5 +284,56 @@ namespace MouAlaCare.Services
             int colon = endpoint.LastIndexOf(':');
             return colon > 0 ? endpoint.Substring(0, colon) : endpoint;
         }
+
+        private static readonly HashSet<string> ProtectedSystemProcessNames =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "System", "Idle", "System Idle", "Registry", "smss", "csrss", "wininit",
+                "services", "lsass", "lsaiso", "winlogon", "svchost", "dwm", "fontdrvhost",
+                "Memory Compression", "Secure System", "MsMpEng", "NisSrv",
+                "SecurityHealthService", "MouAla_Care"
+            };
+
+        public static bool IsProtectedSystemProcessName(string processName)
+            => string.IsNullOrWhiteSpace(processName) || ProtectedSystemProcessNames.Contains(processName.Trim());
+
+        // SECURITY (v9.9.1): Verify PID still belongs to the expected non-critical process before terminating.
+        public static (bool Success, string Message) TryTerminateConnectionProcess(int pid, string expectedProcessName, bool arabic)
+        {
+            if (pid <= 4 || pid == Environment.ProcessId)
+                return (false, arabic ? "لا يمكن إنهاء عملية نظام أساسية أو عملية البرنامج نفسها." : "Cannot terminate a core system process or MouAla Care itself.");
+
+            if (IsProtectedSystemProcessName(expectedProcessName))
+                return (false, arabic ? $"تم حظر إنهاء عملية النظام المحمية '{expectedProcessName}'." : $"Blocked termination of protected system process '{expectedProcessName}'.");
+
+            try
+            {
+                using (var proc = Process.GetProcessById(pid))
+                {
+                    string actualName = proc.ProcessName ?? "";
+                    if (IsProtectedSystemProcessName(actualName))
+                        return (false, arabic ? $"تم حظر إنهاء عملية النظام المحمية '{actualName}'." : $"Blocked termination of protected system process '{actualName}'.");
+
+                    if (!string.Equals(actualName, expectedProcessName?.Trim(), StringComparison.OrdinalIgnoreCase))
+                        return (false, arabic
+                            ? $"تم إلغاء الإنهاء: رقم العملية PID {pid} تغيّر من '{expectedProcessName}' إلى '{actualName}'."
+                            : $"Termination aborted: PID {pid} no longer matches '{expectedProcessName}' (now '{actualName}').");
+
+                    proc.Kill();
+                    return (true, arabic
+                        ? $"تم إنهاء العملية '{actualName}' (PID {pid}) بنجاح."
+                        : $"Terminated '{actualName}' (PID {pid}).");
+                }
+            }
+            catch (ArgumentException)
+            {
+                return (false, arabic ? $"العملية (PID {pid}) لم تعد تعمل." : $"Process (PID {pid}) has already exited.");
+            }
+            catch (Exception ex)
+            {
+                return (false, (arabic ? "تعذّر إنهاء العملية: " : "Failed to terminate process: ") + ex.Message);
+            }
+        }
+
     }
 }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -85,8 +85,6 @@ namespace MouAlaCare.Services
         private static readonly object _gpuLock = new object();
         private static double? _cachedGpuPct;
         private static DateTime _lastGpuSampleUtc = DateTime.MinValue;
-        private static readonly object _processCpuLock = new object();
-        private static readonly Dictionary<int, (TimeSpan Cpu, long Stamp)> _processCpuSamples = new Dictionary<int, (TimeSpan, long)>();
 
         public static double ReadCpuUsagePercent()
         {
@@ -326,137 +324,6 @@ namespace MouAlaCare.Services
 
             MaintenanceEngine.AppendSmartHealthFindings(ref score, list, arabic);
             return (Math.Max(0, score), list);
-        }
-
-        public static List<StartupAppRow> GetStartupApps(bool arabic)
-        {
-            var list = new List<StartupAppRow>();
-            void ReadHive(RegistryKey root, string runSub, string approvedSub, bool isHkcu)
-            {
-                try
-                {
-                    using var rk = root.OpenSubKey(runSub);
-                    if (rk == null) return;
-                    using var ak = root.OpenSubKey(approvedSub);
-                    foreach (string name in rk.GetValueNames())
-                    {
-                        bool dis = false;
-                        if (ak?.GetValue(name) is byte[] b && b.Length > 0 && (b[0] & 1) == 1) dis = true;
-                        list.Add(new StartupAppRow
-                        {
-                            Name = name,
-                            Command = rk.GetValue(name)?.ToString() ?? "",
-                            Scope = isHkcu ? (arabic ? "المستخدم الحالي" : "Current User") : (arabic ? "كل المستخدمين" : "All Users"),
-                            State = dis ? (arabic ? "متوقف" : "Disabled") : (arabic ? "مفعّل" : "Enabled"),
-                            IsHkcu = isHkcu,
-                            IsDisabled = dis
-                        });
-                    }
-                }
-                catch { }
-            }
-            ReadHive(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Run", @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", true);
-            ReadHive(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", false);
-            return list;
-        }
-
-        public static void SetStartupAppDisabled(StartupAppRow item, bool disable)
-        {
-            RegistryKey root = item.IsHkcu ? Registry.CurrentUser : Registry.LocalMachine;
-            using var ak = root.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
-            byte[] data = new byte[12];
-            data[0] = (byte)(disable ? 3 : 2);
-            ak.SetValue(item.Name, data, RegistryValueKind.Binary);
-        }
-
-        // PERF: p.Threads enumerates every thread of every process (slow on ~300 processes),
-        // so we rank by memory first and read thread counts only for the rows we display.
-        // Process handles are disposed to avoid leaking them on every refresh.
-        public static List<ProcessRow> GetTopProcesses()
-        {
-            Process[] all = Process.GetProcesses();
-            try
-            {
-                var ranked = new List<(Process P, double Mb, double? Cpu)>();
-                long now = Stopwatch.GetTimestamp();
-                lock (_processCpuLock)
-                {
-                    var liveIds = new HashSet<int>(all.Select(p => { try { return p.Id; } catch { return -1; } }));
-                    foreach (int stale in _processCpuSamples.Keys.Where(id => !liveIds.Contains(id)).ToList())
-                        _processCpuSamples.Remove(stale);
-
-                    foreach (var p in all)
-                    {
-                        try
-                        {
-                            if (p.Id == 0) continue;
-                            double mb = p.WorkingSet64 / (1024.0 * 1024.0);
-                            TimeSpan cpu = p.TotalProcessorTime;
-                            double? cpuPct = null;
-                            if (_processCpuSamples.TryGetValue(p.Id, out var previous))
-                            {
-                                double elapsed = (now - previous.Stamp) / (double)Stopwatch.Frequency;
-                                double cpuSeconds = (cpu - previous.Cpu).TotalSeconds;
-                                if (elapsed > 0 && cpuSeconds >= 0)
-                                    cpuPct = Math.Max(0, Math.Min(100, cpuSeconds / elapsed / Math.Max(1, Environment.ProcessorCount) * 100.0));
-                            }
-                            _processCpuSamples[p.Id] = (cpu, now);
-                            ranked.Add((p, mb, cpuPct));
-                        }
-                        catch { }
-                    }
-                }
-
-                var list = new List<ProcessRow>();
-                foreach (var r in ranked.OrderByDescending(x => x.Mb).Take(80))
-                {
-                    try
-                    {
-                        list.Add(new ProcessRow
-                        {
-                            Pid = r.P.Id,
-                            Name = r.P.ProcessName,
-                            MemoryMB = r.Mb,
-                            CpuPercent = r.Cpu,
-                            Threads = SafeThreadCount(r.P)
-                        });
-                    }
-                    catch { }
-                }
-                return list;
-            }
-            finally
-            {
-                foreach (var p in all) { try { p.Dispose(); } catch { } }
-            }
-        }
-
-        private static int SafeThreadCount(Process p)
-        {
-            try { return p.Threads.Count; } catch { return 0; }
-        }
-
-        public static List<ServiceRow> GetServices()
-        {
-            var list = new List<ServiceRow>();
-            try
-            {
-                using (var s = new ManagementObjectSearcher("SELECT Name, DisplayName, State, StartMode FROM Win32_Service"))
-                {
-                    foreach (ManagementObject o in s.Get())
-                    {
-                        list.Add(new ServiceRow
-                        {
-                            Name = o["Name"]?.ToString() ?? "",
-                            DisplayName = o["DisplayName"]?.ToString() ?? "",
-                            State = o["State"]?.ToString() ?? "",
-                            StartMode = o["StartMode"]?.ToString() ?? ""
-                        });
-                    }
-                }
-            }
-            catch { }
-            return list.OrderByDescending(x => x.State == "Running").ThenBy(x => x.DisplayName).ToList();
         }
 
         public static List<DriverRow> GetDrivers()

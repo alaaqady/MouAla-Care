@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -111,7 +111,7 @@ namespace MouAlaCare.Services
             return info;
         }
 
-public static List<PrinterInfoRow> GetInstalledPrinters(bool arabic)
+        public static List<PrinterInfoRow> GetInstalledPrinters(bool arabic)
         {
             var list = new List<PrinterInfoRow>();
             try
@@ -216,69 +216,6 @@ public static List<PrinterInfoRow> GetInstalledPrinters(bool arabic)
             SystemEngine.RunHiddenArgs("rundll32.exe", new[] { "printui.dll,PrintUIEntry", "/k", "/n", printerName });
         }
 
-        // Safe RPC fix for 0x0000011b / 0x00000709 / 0x00000040 (Private/Domain Firewall only)
-        public static string FixPrinterSharingRpcSafe(bool arabic)
-        {
-            // Do NOT set RpcAuthnLevelPrivacyEnabled=0: that legacy workaround weakens
-            // RPC packet privacy. Keep Microsoft's privacy default and use the scoped
-            // named-pipe / protocol settings below instead.
-            using (var k2 = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Policies\Microsoft\Windows NT\Printers\RPC"))
-            {
-                k2?.SetValue("RpcUseNamedPipeProtocol", 1, RegistryValueKind.DWord);
-                k2?.SetValue("RpcProtocols", 7, RegistryValueKind.DWord);
-                k2?.SetValue("ForceKerberosForRpc", 0, RegistryValueKind.DWord);
-            }
-
-            SystemEngine.RunHiddenArgs("netsh.exe", new[] { "advfirewall", "firewall", "set", "rule", "group=File and Printer Sharing", "profile=domain,private", "new", "enable=Yes" });
-            SystemEngine.RunHiddenArgs("netsh.exe", new[] { "advfirewall", "firewall", "set", "rule", "group=Network Discovery", "profile=domain,private", "new", "enable=Yes" });
-            SystemEngine.RunHiddenArgs("net.exe", new[] { "stop", "spooler" });
-            SystemEngine.RunHiddenArgs("net.exe", new[] { "start", "spooler" });
-
-            return arabic
-                ? "تم تطبيق إعدادات RPC البديلة دون خفض خصوصية RPC، مع تفعيل قواعد المشاركة على الشبكات الخاصة والدومين فقط وإعادة تشغيل Print Spooler. قد لا يعالج ذلك كل بيئات الخطأ القديمة."
-                : "Applied alternative RPC settings without lowering RPC privacy; sharing firewall rules are scoped to Private/Domain profiles. Legacy environments may still require additional troubleshooting.";
-        }
-
-        // Undo button: restores Microsoft default Print Spooler & PointAndPrint security
-        public static string RestorePrinterSharingDefaults(bool arabic)
-        {
-            try
-            {
-                using (var k1 = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Print", true))
-                {
-                    k1?.DeleteValue("RpcAuthnLevelPrivacyEnabled", false);
-                }
-            }
-            catch { }
-            try
-            {
-                // Remove only values MouAla Care may have set; do not delete an entire policy tree
-                // that could contain unrelated company/GPO settings.
-                using (var k2 = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows NT\Printers\RPC", true))
-                {
-                    k2?.DeleteValue("RpcUseNamedPipeProtocol", false);
-                    k2?.DeleteValue("RpcProtocols", false);
-                    k2?.DeleteValue("ForceKerberosForRpc", false);
-                }
-            }
-            catch { }
-            try
-            {
-                using (var k3 = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint", true))
-                {
-                    k3?.DeleteValue("RestrictDriverInstallationToAdministrators", false);
-                }
-            }
-            catch { }
-
-            SystemEngine.RunHiddenArgs("net.exe", new[] { "stop", "spooler" });
-            SystemEngine.RunHiddenArgs("net.exe", new[] { "start", "spooler" });
-
-            return arabic
-                ? "تمت استعادة إعدادات أمان الطباعة الافتراضية من مايكروسوفت (حذف تعديلات RPC وPointAndPrint) وإعادة تشغيل Print Spooler بنجاح!"
-                : "Restored Microsoft default Print Spooler security settings (removed RPC & PointAndPrint overrides) and restarted Print Spooler!";
-        }
-
         public static string ClearPrintSpoolerQueue(bool arabic)
         {
             SystemEngine.RunHiddenArgs("net.exe", new[] { "stop", "spooler" });
@@ -286,11 +223,23 @@ public static List<PrinterInfoRow> GetInstalledPrinters(bool arabic)
             try
             {
                 string spoolDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\spool\PRINTERS");
-                if (Directory.Exists(spoolDir))
+                if (Directory.Exists(spoolDir) && !SystemEngine.HasReparsePointInExistingPath(spoolDir))
                 {
-                    foreach (var f in Directory.EnumerateFiles(spoolDir))
+                    var opts = new System.IO.EnumerationOptions
                     {
-                        try { File.Delete(f); deleted++; } catch { }
+                        IgnoreInaccessible = true,
+                        RecurseSubdirectories = false,
+                        AttributesToSkip = FileAttributes.ReparsePoint
+                    };
+                    foreach (var f in Directory.EnumerateFiles(spoolDir, "*", opts))
+                    {
+                        try
+                        {
+                            if (SystemEngine.IsReparsePoint(f)) continue;
+                            File.Delete(f);
+                            deleted++;
+                        }
+                        catch { }
                     }
                 }
             }
@@ -340,7 +289,7 @@ public static List<PrinterInfoRow> GetInstalledPrinters(bool arabic)
         }
 
         // Remote scope for RDP firewall rules. "localsubnet" = only the same LAN.
-        // Change to "any" only if you RDP across VPNs/routed subnets on purpose.
+        // Change to "any" only if you RDP across routed subnets on purpose.
         private const string RdpRemoteScope = "localsubnet";
 
         public static string SetRdpEnabled(bool enable, bool arabic)
