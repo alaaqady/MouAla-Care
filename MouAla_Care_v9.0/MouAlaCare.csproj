@@ -1,0 +1,42 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- SECURITY (v9.4.0): Supply-chain & vulnerability auditing -->
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditLevel>moderate</NuGetAuditLevel>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <!-- PERF: precompiled (ReadyToRun) code -> faster startup; applies on dotnet publish -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <!-- PERF: ship only English + Arabic satellite resources (WPF ships ~40 cultures by default) -->
+    <SatelliteResourceLanguages>en;ar</SatelliteResourceLanguages>
+    <!-- PERF: a single-user desktop tool does not need server GC or background GC threads -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon Condition="Exists('app.ico')">app.ico</ApplicationIcon>
+    <AssemblyName>MouAla_Care</AssemblyName>
+    <RootNamespace>MouAlaCare</RootNamespace>
+    <Version>11.0.0</Version>
+    <Product>MouAla Care IT Pro</Product>
+    <Description>MouAla Care v11.0.0 IT Pro (Security Hardening) - Portable IT Support, Network &amp; System Utility</Description>
+  </PropertyGroup>
+
+  <ItemGroup Condition="Exists('app.ico')">
+    <Resource Include="app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Management" Version="10.0.0" />
+  </ItemGroup>
+
+</Project>
